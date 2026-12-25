@@ -1,0 +1,177 @@
+import { el, distance, number, localDay } from './dom.js';
+import { remote, demo } from './api.js';
+import { stats, shiftPeriod, periodLabel } from './logic.js';
+import { Atlas, loadWorld } from './map.js';
+import { addFlight, flightList, settings } from './sheets.js';
+import { openReplay } from './replay.js';
+import { openWrapped } from './wrapped.js';
+
+const root = document.getElementById('app');
+const today = localDay();
+const CACHE = 'flightlog-data';
+const inDemo = new URLSearchParams(location.search).has('demo');
+const store = {
+  get: key => { try { return localStorage.getItem(key); } catch { return null; } },
+  set: (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } },
+  remove: key => { try { localStorage.removeItem(key); } catch { /* private mode */ } },
+};
+
+const state = { user: null, flights: [], period: { type: 'year', key: today.slice(0, 4) } };
+let atlas, ui;
+
+const app = {
+  api: inDemo ? demo(today) : remote,
+  user: () => state.user,
+  flights: () => state.flights,
+  async add(flight) {
+    const { flight: added } = await app.api.addFlight(flight);
+    state.flights = [...state.flights, added];
+    // Jump to the period the new flight belongs to, so it is visible.
+    const size = state.period.type === 'month' ? 7 : 4;
+    if (state.period.type !== 'all') state.period.key = added.date.slice(0, size);
+    changed();
+    return added;
+  },
+  async remove(id) { apply(await app.api.deleteFlight(id)); },
+  async connect(ids) { apply(await app.api.connect(ids)); },
+  async disconnect(id) { apply(await app.api.disconnect(id)); },
+  async saveSettings(change) {
+    const next = { ...state.user, ...change };
+    await app.api.settings({ home: next.home, countLayovers: next.countLayovers, miles: next.miles });
+    state.user = next;
+    changed();
+  },
+  async signOut() {
+    if (inDemo) return location.assign('/');
+    await app.api.logout().catch(() => {});
+    store.remove(CACHE);
+    location.reload();
+  },
+  async deleteAccount() {
+    await app.api.deleteAccount();
+    store.remove(CACHE);
+    location.reload();
+  },
+};
+
+function apply(result) { state.flights = result.flights; changed(); }
+
+function changed() {
+  if (!inDemo) store.set(CACHE, JSON.stringify({ user: state.user, flights: state.flights }));
+  refresh();
+}
+
+const statsFor = period => stats(state.flights, period,
+  { today, home: state.user.home, countLayovers: state.user.countLayovers });
+
+// ---------------------------------------------------------------- main screen
+
+function build() {
+  const canvas = el('canvas', { 'aria-label': 'Map of your flights' });
+  const globe = el('button', { class: 'chip', onclick: () => { atlas.toggle(); globe.textContent = atlas.mode === 'flat' ? 'Globe' : 'Flat map'; } }, 'Globe');
+  const panel = el('div', { class: 'panel' });
+  root.replaceChildren(
+    el('div', { class: 'map' }, canvas, el('div', { class: 'topbar' },
+      el('div', { class: 'brand' }, inDemo ? 'Flightlog · demo' : 'Flightlog'),
+      el('div', { class: 'tools' }, globe, el('button', { class: 'chip', onclick: () => settings(app) }, 'Settings')))),
+    panel);
+  ui = { panel, canvas };
+}
+
+/** Which finished month or year is waiting to be looked at? */
+function wrappedNews() {
+  const month = shiftPeriod({ type: 'month', key: today.slice(0, 7) }, -1);
+  const [year, mm, dd] = today.split('-').map(Number);
+  const yearKey = mm === 12 && dd >= 15 ? year : mm === 1 ? year - 1 : null;
+  const due = [yearKey && { type: 'year', key: String(yearKey) }, month].filter(Boolean);
+  return due.find(p => !store.get(`seen-${p.key}`) && statsFor(p).flights > 0) || null;
+}
+
+function showWrapped(period) {
+  store.set(`seen-${period.key}`, '1');
+  openWrapped(app, statsFor(period), period, { today, replay: () => openReplay(app, statsFor(period), periodLabel(period)) });
+  refresh();
+}
+
+function refresh() {
+  if (!ui) return;
+  const { period, user } = state;
+  const s = statsFor(period);
+  const upcoming = state.flights.filter(f => f.date > today && f.date.startsWith(period.key));
+  const tab = (type, label) => el('button', { class: period.type === type ? 'on' : '', onclick: () => {
+    const key = type === 'all' ? '' : today.slice(0, type === 'month' ? 7 : 4);
+    state.period = { type, key }; refresh();
+  } }, label);
+  const atNow = period.type !== 'all' && period.key >= today.slice(0, period.key.length) && !state.flights.some(f => f.date.slice(0, period.key.length) > period.key);
+  const arrow = (step, glyph, label) => el('button', { 'aria-label': label, disabled: period.type === 'all' || (step > 0 && atNow),
+    onclick: () => { state.period = shiftPeriod(period, step); refresh(); } }, glyph);
+  const stat = (value, label) => el('div', { class: 'stat' }, el('b', {}, value), el('span', {}, label));
+  const news = wrappedNews();
+  const action = (label, onclick, off) => el('button', { onclick, disabled: off }, label);
+
+  ui.panel.replaceChildren(...[
+    news ? el('button', { class: 'banner', onclick: () => showWrapped(news) },
+      `Your ${periodLabel(news)} wrapped is ready`, el('span', {}, '›')) : null,
+    !state.user.home ? el('button', { class: 'banner', onclick: () => settings(app) }, 'Set your home airport', el('span', {}, '›')) : null,
+    el('div', { class: 'seg' }, tab('month', 'Month'), tab('year', 'Year'), tab('all', 'Lifetime')),
+    el('div', { class: 'period' }, arrow(-1, '‹', 'Earlier'), el('span', {}, periodLabel(period)), arrow(1, '›', 'Later')),
+    el('div', { class: 'stats' },
+      stat(number(s.flights), s.flights === 1 ? 'flight' : 'flights'),
+      stat(number(user.miles ? s.km * 0.621371 : s.km), user.miles ? 'miles' : 'km'),
+      stat(number(s.countries.length), s.countries.length === 1 ? 'country' : 'countries'),
+      stat(number(s.min / 60), 'hours')),
+    el('div', { class: 'actions' },
+      action('Flights', () => flightList(app, [...s.journeys, ...stats(upcoming, period, { today: '9999-12-31' }).journeys], periodLabel(period)), !state.flights.length),
+      action('Replay', () => openReplay(app, s, periodLabel(period)), !s.flights),
+      action('Wrapped', () => showWrapped(period), !s.flights || period.type === 'all')),
+    el('button', { class: 'plus', 'aria-label': 'Add a flight', onclick: () => addFlight(app) }, '+'),
+  ].filter(Boolean));
+
+  atlas?.set({ legs: s.legs, future: upcoming, countries: s.countries, home: user.home });
+}
+
+// ---------------------------------------------------------------- start up
+
+function signInScreen() {
+  atlas = ui = null;
+  const problem = new URLSearchParams(location.search).get('signin');
+  const messages = { failed: 'Sign-in did not finish. Please try again.', notallowed: 'That Google account is not on the list for this app.',
+    setup: 'Google sign-in is not set up yet. See the README.' };
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  const iphone = /iPhone|iPad/.test(navigator.userAgent);
+  root.replaceChildren(el('div', { class: 'signin' },
+    el('h1', {}, 'Every flight you have taken.'),
+    el('p', {}, 'Your map, your distances, your countries, and a wrapped at the end of every month and year.'),
+    problem ? el('p', { class: 'error' }, messages[problem] || messages.failed) : null,
+    el('a', { class: 'btn', href: '/auth/login' }, 'Sign in with Google'),
+    el('a', { class: 'btn alt', href: '/?demo' }, 'Try the demo'),
+    iphone && !standalone ? el('p', { class: 'note' }, 'For the full-screen app: tap Share, then "Add to Home Screen", and sign in from the new icon.') : null));
+}
+
+async function start() {
+  if ('serviceWorker' in navigator && !inDemo) navigator.serviceWorker.register('sw.js').catch(() => {});
+  let saved = null;
+  if (!inDemo) { try { saved = JSON.parse(store.get(CACHE)); } catch { /* ignore a damaged cache */ } }
+  const show = async data => {
+    state.user = data.user; state.flights = data.flights;
+    if (!ui) {
+      build();
+      const world = await loadWorld();
+      atlas = new Atlas(ui.canvas, world);
+    }
+    refresh();
+  };
+  if (saved) await show(saved);
+  try {
+    const data = await app.api.me();
+    await show(data);
+    if (!inDemo) store.set(CACHE, JSON.stringify(data));
+  } catch (e) {
+    if (e.status === 401) { store.remove(CACHE); signInScreen(); }
+    else if (!saved) root.replaceChildren(el('div', { class: 'signin' }, el('p', {}, e.message),
+      el('button', { class: 'btn', onclick: () => location.reload() }, 'Try again'),
+      el('a', { class: 'btn alt', href: '/?demo' }, 'Try the demo')));
+  }
+}
+
+start();

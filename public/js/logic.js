@@ -1,0 +1,194 @@
+// Pure rules shared by the app and the server: distances, connections, stats.
+
+export const CONNECTION_MAX_KM = 150;      // airport change within one city, e.g. LHR to LGW
+export const CONNECTION_MAX_HOURS = 48;
+
+export function distanceKm(a, b) {
+  const rad = d => d * Math.PI / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 +
+    Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon - a.lon) / 2) ** 2;
+  return 12742 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+export const estimateMinutes = km => Math.round(km / 780 * 60 + 30);
+
+const dayNumber = date => Date.parse(date + 'T00:00:00Z') / 86400000;
+const sortKey = f => f.depUtc || `${f.date}T${f.depLocal || '12:00'}`;
+const near = (a, b) => a.iata === b.iata || distanceKm(a, b) <= CONNECTION_MAX_KM;
+
+function chains(a, b) {
+  if (!near(a.to, b.from)) return false;
+  if (a.arrUtc && b.depUtc) {
+    const hours = (Date.parse(b.depUtc) - Date.parse(a.arrUtc)) / 36e5;
+    return hours >= 0 && hours <= CONNECTION_MAX_HOURS;
+  }
+  const days = dayNumber(b.date) - dayNumber(a.date);
+  return days >= 0 && days <= 2;
+}
+
+/** Put legs in flying order. Manual flights may have no times, so follow the airports. */
+export function orderLegs(legs) {
+  const sorted = [...legs].sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+  const walk = (path, rest) => {
+    if (!rest.length) return path;
+    for (const next of rest) {
+      if (path.length && !chains(path[path.length - 1], next)) continue;
+      const done = walk([...path, next], rest.filter(x => x !== next));
+      if (done) return done;
+    }
+    return null;
+  };
+  return walk([], sorted) || sorted;
+}
+
+export function checkConnection(legs) {
+  if (legs.length < 2) return { ok: false, reason: 'Pick at least two flights.' };
+  if (legs.length > 6) return { ok: false, reason: 'A connection can have at most six flights.' };
+  const ordered = orderLegs(legs);
+  for (let i = 1; i < ordered.length; i++) {
+    if (!chains(ordered[i - 1], ordered[i])) {
+      return { ok: false, reason: `${ordered[i].number || 'The next flight'} does not follow on: a connection must leave from where you landed, within ${CONNECTION_MAX_HOURS} hours.` };
+    }
+  }
+  if (near(ordered[0].from, ordered[ordered.length - 1].to)) {
+    return { ok: false, reason: 'These end where they started, so that is a return trip rather than a connection.' };
+  }
+  return { ok: true, legs: ordered };
+}
+
+/** Flights with the same journeyId become one journey. */
+export function toJourneys(flights) {
+  const groups = new Map();
+  for (const f of flights) {
+    const key = f.journeyId || f.id;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(f);
+  }
+  return [...groups.entries()].map(([id, group]) => {
+    const legs = orderLegs(group);
+    return {
+      id, legs,
+      date: legs[0].date,
+      from: legs[0].from,
+      to: legs[legs.length - 1].to,
+      layovers: legs.slice(0, -1).map(l => l.to),
+      km: legs.reduce((s, l) => s + l.km, 0),
+      min: legs.reduce((s, l) => s + l.min, 0),
+    };
+  }).sort((a, b) => sortKey(a.legs[0]).localeCompare(sortKey(b.legs[0])));
+}
+
+/** Returns a new flight list with the chosen flights (and their existing legs) joined. */
+export function connectFlights(flights, ids, newId) {
+  const chosen = flights.filter(f => ids.includes(f.id));
+  if (chosen.length !== new Set(ids).size) return { error: 'One of those flights no longer exists.' };
+  const journeys = new Set(chosen.map(f => f.journeyId).filter(Boolean));
+  const all = flights.filter(f => ids.includes(f.id) || journeys.has(f.journeyId));
+  const check = checkConnection(all);
+  if (!check.ok) return { error: check.reason };
+  const members = new Set(all.map(f => f.id));
+  return { flights: flights.map(f => members.has(f.id) ? { ...f, journeyId: newId } : f) };
+}
+
+export function splitJourney(flights, journeyId) {
+  return flights.map(f => f.journeyId === journeyId ? { ...f, journeyId: null } : f);
+}
+
+/** Deleting a leg splits its journey if what is left no longer connects. */
+export function removeFlight(flights, id) {
+  const gone = flights.find(f => f.id === id);
+  const rest = flights.filter(f => f.id !== id);
+  if (!gone?.journeyId) return rest;
+  const left = rest.filter(f => f.journeyId === gone.journeyId);
+  return left.length >= 2 && checkConnection(left).ok ? rest : splitJourney(rest, gone.journeyId);
+}
+
+/** Existing flights that could be joined to this one. */
+export function connectionCandidates(flights, flight) {
+  const own = flights.filter(f => f.id === flight.id || (flight.journeyId && f.journeyId === flight.journeyId));
+  return flights.filter(other => {
+    if (own.some(o => o.id === other.id)) return false;
+    const theirs = other.journeyId ? flights.filter(f => f.journeyId === other.journeyId) : [other];
+    return checkConnection([...own, ...theirs]).ok;
+  });
+}
+
+// ---- periods: {type:'month', key:'2026-03'} | {type:'year', key:'2026'} | {type:'all', key:''}
+
+export const inPeriod = (date, period) => date.startsWith(period.key);
+
+export function shiftPeriod(period, step) {
+  if (period.type === 'all') return period;
+  if (period.type === 'year') return { type: 'year', key: String(+period.key + step) };
+  const [y, m] = period.key.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + step, 1));
+  return { type: 'month', key: d.toISOString().slice(0, 7) };
+}
+
+export function periodLabel(period) {
+  if (period.type === 'all') return 'All time';
+  if (period.type === 'year') return period.key;
+  return new Date(period.key + '-01T00:00:00Z').toLocaleDateString('en-IE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+const tally = (map, key, item) => {
+  if (!key) return;
+  const entry = map.get(key) || { key, count: 0, item };
+  entry.count++;
+  map.set(key, entry);
+};
+const ranked = map => [...map.values()].sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+
+export function countryCodes(journeys, countLayovers) {
+  const set = new Set();
+  for (const j of journeys) {
+    const points = countLayovers ? j.legs.flatMap(l => [l.from, l.to]) : [j.from, j.to];
+    for (const p of points) if (p.cc) set.add(p.cc);
+  }
+  return set;
+}
+
+export function stats(flights, period, { today, home = null, countLayovers = false }) {
+  const flown = toJourneys(flights.filter(f => f.date <= today));
+  const journeys = flown.filter(j => inPeriod(j.date, period));
+  const legs = journeys.flatMap(j => j.legs);
+  const airports = new Map(), airlines = new Map(), aircraft = new Map(), routes = new Map(), months = new Map();
+  for (const l of legs) {
+    tally(airports, l.from.iata, l.from);
+    tally(airports, l.to.iata, l.to);
+    tally(airlines, l.airline);
+    tally(aircraft, l.aircraft);
+  }
+  for (const j of journeys) {
+    tally(routes, [j.from.iata, j.to.iata].sort().join(' – '));
+    tally(months, j.date.slice(0, 7));
+  }
+  const countries = countryCodes(journeys, countLayovers);
+  const before = period.type === 'all' ? new Set()
+    : countryCodes(flown.filter(j => j.date < period.key), countLayovers);
+  const byKm = [...journeys].sort((a, b) => b.km - a.km);
+  let furthest = null;
+  if (home) {
+    for (const j of journeys) for (const p of [j.from, j.to]) {
+      const km = distanceKm(home, p);
+      if (!furthest || km > furthest.km) furthest = { airport: p, km };
+    }
+  }
+  return {
+    journeys, legs,
+    flights: journeys.length,
+    km: legs.reduce((s, l) => s + l.km, 0),
+    min: legs.reduce((s, l) => s + l.min, 0),
+    countries: [...countries].sort(),
+    newCountries: [...countries].filter(c => !before.has(c)).sort(),
+    airports: ranked(airports),
+    topAirport: ranked(airports).find(a => a.key !== home?.iata) || null,
+    airlines: ranked(airlines),
+    aircraft: ranked(aircraft),
+    routes: ranked(routes),
+    busiestMonth: ranked(months)[0] || null,
+    longest: byKm[0] || null,
+    shortest: byKm[byKm.length - 1] || null,
+    furthest: furthest && furthest.km > 1 ? furthest : null,
+  };
+}

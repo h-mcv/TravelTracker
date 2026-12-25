@@ -1,0 +1,46 @@
+# Flightlog
+
+A personal flight log that installs on the iPhone home screen: map, stats by month, year and
+lifetime, connections, replay and wrapped.
+
+## Try it first (no accounts needed)
+
+    npm install
+    npm run dev
+
+Open http://localhost:8787/?demo
+
+## Put it online (free tiers)
+
+You need Node 22 or newer, and:
+
+1. A Cloudflare account: https://dash.cloudflare.com/sign-up
+2. An AeroDataBox key on the free Basic plan, from RapidAPI or API.Market
+3. A Google account, for the sign-in client (the script walks you through it)
+
+Then:
+
+    npm install
+    npm run setup
+
+After changing any code, run `npm run deploy`.
+
+## Good to know
+
+- **Lookups reach back about one year.** Older flights are added by hand (two airports and a date).
+- **Allowance:** a lookup costs 2 AeroDataBox units; the RapidAPI Basic plan has 400 a month,
+  so about 200 lookups, shared by everyone who uses your app. Each person is capped at 20 a day.
+- **Set the allowed emails** during setup, or anyone who finds the address can use your allowance.
+- **Free plan terms:** non-commercial use, with a visible credit to AeroDataBox (already in the app).
+- **Connections:** the layover country is not counted as visited. There is a switch in Settings.
+- **Times:** flights added by hand show an estimated duration from the distance.
+
+## Layout
+
+    public/          the app (plain JavaScript, no framework)
+    public/js/logic.js   connection, country and stats rules, shared with the server
+    src/             server: Google sign-in, storage, flight lookup
+    schema.sql       database tables
+    test/            run with: npm test
+
+Airport data: OurAirports (public domain). Map: world-atlas / Natural Earth.

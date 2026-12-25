@@ -1,0 +1,213 @@
+import { geoPath, geoNaturalEarth1, geoOrthographic, geoInterpolate, geoGraticule10, feature, mesh } from '../vendor/geo.js';
+
+const C = { sea: '#0d1428', land: '#1d2744', border: '#35436d', visited: '#3d5a9a', grid: 'rgba(255,255,255,.05)',
+  route: '#ffb547', future: 'rgba(255,181,71,.55)', dot: '#fff', home: '#5ee0c0' };
+
+let worldPromise;
+export function loadWorld() {
+  worldPromise ||= Promise.all(['data/world.json', 'data/world-small.json', 'data/iso.json']
+    .map(u => fetch(u).then(r => r.json()))).then(([big, small, iso]) => ({
+      iso,
+      big: { shapes: feature(big, big.objects.countries).features, borders: mesh(big, big.objects.countries) },
+      small: { shapes: feature(small, small.objects.countries).features, borders: mesh(small, small.objects.countries) },
+    }));
+  return worldPromise;
+}
+
+const line = l => ({ type: 'LineString', coordinates: [[l.from.lon, l.from.lat], [l.to.lon, l.to.lat]] });
+const visitedShapes = (world, set, codes) => {
+  const ids = new Set(codes.map(c => world.iso[c]).filter(Boolean));
+  return { type: 'FeatureCollection', features: set.shapes.filter(f => ids.has(f.id)) };
+};
+
+function setup(canvas) {
+  const ratio = Math.min(window.devicePixelRatio || 1, 3);
+  const { clientWidth: w, clientHeight: h } = canvas;
+  canvas.width = w * ratio; canvas.height = h * ratio;
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  return { ctx, w, h, ratio };
+}
+
+function dot(ctx, x, y, r, colour) {
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = colour; ctx.fill();
+}
+
+/** The interactive map on the main screen: flat, or a globe you can spin. */
+export class Atlas {
+  constructor(canvas, world) {
+    this.canvas = canvas; this.world = world;
+    this.data = { legs: [], future: [], countries: [], home: null };
+    this.mode = 'flat';
+    this.pointers = new Map();
+    for (const [type, fn] of [['pointerdown', 'down'], ['pointermove', 'move'], ['pointerup', 'up'], ['pointercancel', 'up']]) {
+      canvas.addEventListener(type, e => this[fn](e));
+    }
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      this.zoomBy(Math.exp(-e.deltaY / 300), e.offsetX, e.offsetY); this.draw();
+    }, { passive: false });
+    this.observer = new ResizeObserver(() => this.reset());
+    this.observer.observe(canvas);
+  }
+
+  set(data) { this.data = data; this.reset(); }
+  toggle() { this.mode = this.mode === 'flat' ? 'globe' : 'flat'; this.reset(); }
+
+  airports() {
+    const all = new Map();
+    for (const l of [...this.data.legs, ...this.data.future]) { all.set(l.from.iata, l.from); all.set(l.to.iata, l.to); }
+    return [...all.values()];
+  }
+
+  reset() {
+    if (!this.canvas.clientWidth) return;
+    Object.assign(this, setup(this.canvas));
+    this.paths = null;
+    const points = this.airports();
+    if (!points.length && this.data.home) points.push(this.data.home);
+    const focus = points.length ? points : [{ lat: 50, lon: 5 }];
+    if (this.mode === 'globe') {
+      const at = this.data.home || focus[0];
+      this.rotate = [-at.lon, -Math.max(-50, Math.min(50, at.lat)) + 8];
+      this.k = 1;
+    } else {
+      this.base = geoNaturalEarth1().fitExtent([[6, 6], [this.w - 6, this.h - 6]], { type: 'Sphere' });
+      const xy = focus.map(p => this.base([p.lon, p.lat]));
+      const xs = xy.map(p => p[0]), ys = xy.map(p => p[1]);
+      const spanX = Math.max(...xs) - Math.min(...xs), spanY = Math.max(...ys) - Math.min(...ys);
+      this.k = Math.max(1, Math.min(7, (this.w - 80) / (spanX || 1), (this.h - 130) / (spanY || 1)));
+      this.tx = this.w / 2 - this.k * (Math.max(...xs) + Math.min(...xs)) / 2;
+      this.ty = this.h / 2 - this.k * (Math.max(...ys) + Math.min(...ys)) / 2;
+    }
+    this.draw();
+  }
+
+  down(e) { this.canvas.setPointerCapture(e.pointerId); this.pointers.set(e.pointerId, [e.offsetX, e.offsetY]); }
+  up(e) { this.pointers.delete(e.pointerId); this.draw(); }
+  move(e) {
+    const last = this.pointers.get(e.pointerId);
+    if (!last) return;
+    const now = [e.offsetX, e.offsetY];
+    const others = [...this.pointers].filter(([id]) => id !== e.pointerId).map(([, p]) => p);
+    if (others.length) {
+      const before = Math.hypot(last[0] - others[0][0], last[1] - others[0][1]);
+      const after = Math.hypot(now[0] - others[0][0], now[1] - others[0][1]);
+      if (before > 0) this.zoomBy(after / before, (now[0] + others[0][0]) / 2, (now[1] + others[0][1]) / 2);
+    } else if (this.mode === 'globe') {
+      const step = 57.3 / this.radius();
+      this.rotate = [this.rotate[0] + (now[0] - last[0]) * step,
+        Math.max(-90, Math.min(90, this.rotate[1] - (now[1] - last[1]) * step))];
+    } else {
+      this.tx += now[0] - last[0]; this.ty += now[1] - last[1];
+    }
+    this.pointers.set(e.pointerId, now);
+    this.draw();
+  }
+
+  zoomBy(factor, x, y) {
+    const k = Math.max(this.mode === 'globe' ? .8 : 1, Math.min(14, this.k * factor));
+    const real = k / this.k;
+    if (this.mode === 'flat') { this.tx = x - (x - this.tx) * real; this.ty = y - (y - this.ty) * real; }
+    this.k = k;
+  }
+
+  radius() { return Math.min(this.w, this.h) * .43 * this.k; }
+
+  draw() {
+    if (this.frame || !this.ctx) return;
+    this.frame = requestAnimationFrame(() => { this.frame = null; this.render(); });
+  }
+
+  render() {
+    const { ctx, w, h } = this;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = C.sea; ctx.fillRect(0, 0, w, h);
+    if (this.mode === 'globe') return this.renderGlobe();
+
+    // The flat map only ever moves and scales, so its shapes are built once per size.
+    if (!this.paths) {
+      const path = geoPath(this.base), set = this.world.big;
+      const p = geo => new Path2D(path(geo) || '');
+      this.paths = {
+        grid: p(geoGraticule10()), land: p({ type: 'FeatureCollection', features: set.shapes }),
+        visited: p(visitedShapes(this.world, set, this.data.countries)), borders: p(set.borders),
+        routes: this.data.legs.map(l => p(line(l))), future: this.data.future.map(l => p(line(l))),
+      };
+    }
+    const { paths, k } = this;
+    ctx.save();
+    ctx.translate(this.tx, this.ty); ctx.scale(k, k);
+    ctx.strokeStyle = C.grid; ctx.lineWidth = .6 / k; ctx.stroke(paths.grid);
+    ctx.fillStyle = C.land; ctx.fill(paths.land);
+    ctx.fillStyle = C.visited; ctx.fill(paths.visited);
+    ctx.strokeStyle = C.border; ctx.lineWidth = .6 / k; ctx.stroke(paths.borders);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = C.route; ctx.lineWidth = 1.6 / k;
+    for (const r of paths.routes) ctx.stroke(r);
+    ctx.strokeStyle = C.future; ctx.setLineDash([5 / k, 4 / k]);
+    for (const r of paths.future) ctx.stroke(r);
+    ctx.restore();
+    this.renderPoints(p => {
+      const [x, y] = this.base([p.lon, p.lat]);
+      return [x * k + this.tx, y * k + this.ty];
+    });
+  }
+
+  renderGlobe() {
+    const { ctx, w, h } = this;
+    const projection = geoOrthographic().rotate(this.rotate).scale(this.radius()).translate([w / 2, h / 2]).clipAngle(90);
+    drawGlobe(ctx, projection, this.world, this.pointers.size ? this.world.small : this.world.big, this.data.countries);
+    const path = geoPath(projection, ctx);
+    ctx.lineWidth = 1.8; ctx.lineCap = 'round';
+    for (const [legs, colour, dash] of [[this.data.legs, C.route, []], [this.data.future, C.future, [5, 4]]]) {
+      ctx.strokeStyle = colour; ctx.setLineDash(dash);
+      for (const l of legs) { ctx.beginPath(); path(line(l)); ctx.stroke(); }
+    }
+    ctx.setLineDash([]);
+    this.renderPoints(p => (isVisible(projection, p) ? projection([p.lon, p.lat]) : null));
+  }
+
+  renderPoints(project) {
+    const { ctx } = this;
+    const home = this.data.home;
+    const points = this.airports();
+    const labelled = points.length <= 14 || this.k > 2.5;
+    ctx.font = '600 10px -apple-system, sans-serif'; ctx.textAlign = 'center';
+    const taken = [];
+    for (const p of points) {
+      const xy = project(p);
+      if (!xy) continue;
+      dot(ctx, xy[0], xy[1], 2.6, C.dot);
+      if (labelled && !taken.some(t => Math.abs(t[0] - xy[0]) < 24 && Math.abs(t[1] - xy[1]) < 12)) {
+        taken.push(xy);
+        ctx.fillStyle = '#dfe5fb'; ctx.fillText(p.iata, xy[0], xy[1] - 7);
+      }
+    }
+    const xy = home && project(home);
+    if (xy) {
+      dot(ctx, xy[0], xy[1], 5, C.home);
+      ctx.strokeStyle = C.home; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(xy[0], xy[1], 9, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+}
+
+/** True when a point is on the near side of an orthographic globe. */
+export function isVisible(projection, p) {
+  const [lambda, phi] = projection.rotate();
+  const rad = d => d * Math.PI / 180;
+  const lat0 = rad(-phi), lon0 = rad(-lambda), lat = rad(p.lat), lon = rad(p.lon);
+  return Math.sin(lat0) * Math.sin(lat) + Math.cos(lat0) * Math.cos(lat) * Math.cos(lon - lon0) > 0;
+}
+
+export function drawGlobe(ctx, projection, world, set, countries) {
+  const path = geoPath(projection, ctx);
+  ctx.beginPath(); path({ type: 'Sphere' }); ctx.fillStyle = '#111a33'; ctx.fill();
+  ctx.strokeStyle = '#3a4a7a'; ctx.lineWidth = 1; ctx.stroke();
+  ctx.beginPath(); path({ type: 'FeatureCollection', features: set.shapes }); ctx.fillStyle = C.land; ctx.fill();
+  ctx.beginPath(); path(visitedShapes(world, set, countries)); ctx.fillStyle = C.visited; ctx.fill();
+  ctx.beginPath(); path(set.borders); ctx.strokeStyle = C.border; ctx.lineWidth = .6; ctx.stroke();
+}
+
+export { geoInterpolate, geoOrthographic, geoPath, setup, line, dot };

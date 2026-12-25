@@ -1,0 +1,24 @@
+{
+  "name": "flightlog",
+  "version": "1.0.0",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "test": "node --experimental-sqlite --no-warnings --test test/*.test.mjs",
+    "dev": "wrangler dev",
+    "setup": "node scripts/setup.mjs",
+    "deploy": "wrangler deploy",
+    "build-data": "node scripts/build-data.mjs"
+  },
+  "type": "module",
+  "private": "true",
+  "dependencies": {
+    "d3-geo": "^3.1.2",
+    "esbuild": "^0.28.2",
+    "i18n-iso-countries": "^7.14.0",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2",
+    "wrangler": "^4.177.0"
+  }
+}
