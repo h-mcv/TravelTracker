@@ -1,0 +1,35 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Logbook">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="icon.png"><title>Logbook</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--bg:#fff;--ink:#14213d;--mute:#667085;--line:#dfe3ea;--go:#c2185b;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#14213d;--ink:#f4f6fb;--mute:#a9b4ca;--line:#31415f;--go:#ffb000}}
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{font:16px -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--ink);display:flex;flex-direction:column}
+#map{flex:1;min-height:0}
+#panel{padding:10px 16px calc(10px + env(safe-area-inset-bottom));max-height:48%;overflow:auto}
+button,input,select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+input{width:100%;margin:5px 0}.row{display:flex;gap:8px;align-items:center;justify-content:space-between;margin:6px 0}
+.on,.main{background:var(--go);border-color:var(--go);color:var(--bg)}
+#plus{width:64px;height:64px;border-radius:50%;font-size:34px;padding:0;flex:none}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0}
+.stats b{display:block;font-size:24px;font-variant-numeric:tabular-nums}small{color:var(--mute)}
+li{display:flex;justify-content:space-between;gap:8px;padding:9px 0;border-top:1px solid var(--line)}ul{padding:0;list-style:none}
+dialog{width:min(92vw,400px);border:1px solid var(--line);border-radius:18px;background:var(--bg);color:var(--ink)}
+#story{position:fixed;inset:0;z-index:2000;background:var(--go);color:var(--bg);display:flex;flex-direction:column;justify-content:center;padding:32px}
+#story[hidden]{display:none}#story h1{font-size:52px;line-height:1.05;margin:12px 0;overflow-wrap:anywhere}#story p{font-size:20px}
+</style></head><body>
+<div id="map"></div>
+<div id="panel">
+ <div class="row"><select id="period"><option value="month">This month</option><option value="year" selected>This year</option><option value="life">All time</option></select>
+ <button id="plus" class="main" aria-label="Add flight">+</button><button id="set">Settings</button></div>
+ <div class="stats" id="stats"></div>
+ <div class="row"><button id="replay">Replay flights</button><button id="wm">Month wrapped</button><button id="wy">Year wrapped</button></div>
+ <ul id="list"></ul>
+</div>
+<dialog id="dlg"></dialog><div id="story" hidden></div>
+<script src="app.js"></script></body></html>
