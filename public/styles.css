@@ -48,7 +48,7 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .sheet .body { overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 6px 18px calc(env(safe-area-inset-bottom) + 20px); }
 .x { font-size: 15px; color: var(--accent); font-weight: 600; }
 label { display: block; font-size: 13px; color: var(--dim); margin: 12px 0 5px; }
-input[type=text], input[type=date], input[type=search] { width: 100%; min-height: 48px; background: var(--bg); border: 1px solid var(--line);
+input[type=text], input[type=date], input[type=search], input[type=email], input[type=password] { width: 100%; min-height: 48px; background: var(--bg); border: 1px solid var(--line);
   border-radius: 12px; padding: 10px 13px; font-size: 17px; -webkit-appearance: none; appearance: none; user-select: text; -webkit-user-select: text; }
 input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .btn { display: block; width: 100%; margin-top: 14px; padding: 14px; border-radius: 14px; font-weight: 700; text-align: center;
@@ -116,3 +116,7 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .months i { width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; }
 @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .slide { animation: none; } }
+.signin { overflow-y: auto; }
+.signin input { margin-bottom: 8px; }
+.signin form .btn { width: 100%; }
+.signin .error:empty { display: none; }

@@ -4,6 +4,8 @@ import { cleanFlight, isDate } from './validate.js';
 
 const SESSION_DAYS = 180;
 const MAX_FLIGHTS = 3000;
+const MAX_WRONG = 10;            // wrong passwords per email
+const WRONG_WINDOW = 15 * 6e4;   // in this long
 
 const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), {
   status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers },
@@ -69,11 +71,64 @@ async function callback(req, env, url) {
 
   await env.DB.prepare(`INSERT INTO users (id, email, name) VALUES (?1, ?2, ?3)
     ON CONFLICT (id) DO UPDATE SET email = ?2, name = ?3`).bind(claims.sub, claims.email, claims.name || '').run();
+  return redirect('/', [await startSession(env, url, claims.sub), cookie(url, 'fl_state', '', 0)]);
+}
+
+async function startSession(env, url, userId) {
   const token = randomToken();
   await env.DB.prepare('DELETE FROM sessions WHERE expires < ?1').bind(Date.now()).run();
   await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, expires) VALUES (?1, ?2, ?3)')
-    .bind(await hash(token), claims.sub, Date.now() + SESSION_DAYS * 864e5).run();
-  return redirect('/', [cookie(url, 'fl_session', token, SESSION_DAYS * 86400), cookie(url, 'fl_state', '', 0)]);
+    .bind(await hash(token), userId, Date.now() + SESSION_DAYS * 864e5).run();
+  return cookie(url, 'fl_session', token, SESSION_DAYS * 86400);
+}
+
+// ---------------------------------------------------------------- email and password
+
+// 100,000 rounds is the most Cloudflare Workers allows for PBKDF2.
+async function stretch(password, salt) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', iterations: 100000,
+    salt: new TextEncoder().encode(salt) }, key, 256);
+  return [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function withPassword(req, env, url, signingUp) {
+  const body = await req.json().catch(() => ({}));
+  const email = String(body.email || '').trim().toLowerCase();
+  const password = String(body.password || '');
+  if (email.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail('Enter a valid email address.');
+  if (password.length < 8 || password.length > 200) return fail('Use a password of at least 8 characters.');
+  const saved = await env.DB.prepare('SELECT * FROM passwords WHERE email = ?1').bind(email).first();
+  let userId;
+
+  if (signingUp) {
+    const allowed = (env.ALLOWED_EMAILS || '').toLowerCase().split(/[\s,]+/).filter(Boolean);
+    if (allowed.length && !allowed.includes(email)) return fail('That email is not on the list for this app.', 403);
+    if (saved) return fail('There is already an account for that email. Sign in instead.', 409);
+    userId = crypto.randomUUID();
+    const salt = randomToken();
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO passwords (email, user_id, salt, hash) VALUES (?1, ?2, ?3, ?4)')
+        .bind(email, userId, salt, await stretch(password, salt)),
+      env.DB.prepare("INSERT INTO users (id, email, name) VALUES (?1, ?2, '')").bind(userId, email),
+    ]);
+  } else {
+    const now = Date.now();
+    const tries = await env.DB.prepare('SELECT * FROM wrong_passwords WHERE email = ?1 AND since > ?2')
+      .bind(email, now - WRONG_WINDOW).first();
+    if (tries && tries.count >= MAX_WRONG) return fail('Too many tries. Wait 15 minutes and try again.', 429);
+    // Hash even for an unknown email, so both answers take as long.
+    const given = await stretch(password, saved?.salt || 'none');
+    if (given !== saved?.hash) {
+      await env.DB.prepare(`INSERT INTO wrong_passwords (email, since, count) VALUES (?1, ?2, 1)
+        ON CONFLICT (email) DO UPDATE SET count = CASE WHEN since > ?3 THEN count + 1 ELSE 1 END,
+        since = CASE WHEN since > ?3 THEN since ELSE ?2 END`).bind(email, now, now - WRONG_WINDOW).run();
+      return fail('Wrong email or password.', 401);
+    }
+    await env.DB.prepare('DELETE FROM wrong_passwords WHERE email = ?1').bind(email).run();
+    userId = saved.user_id;
+  }
+  return json({ ok: true }, 200, { 'set-cookie': await startSession(env, url, userId) });
 }
 
 async function currentUser(req, env) {
@@ -181,7 +236,7 @@ async function api(req, env, url) {
   }
 
   if (route === 'DELETE account') {
-    await env.DB.batch(['flights', 'sessions', 'lookups']
+    await env.DB.batch(['flights', 'sessions', 'lookups', 'passwords']
       .map(t => env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?1`).bind(user.id))
       .concat(env.DB.prepare('DELETE FROM users WHERE id = ?1').bind(user.id)));
     return json({ ok: true }, 200, { 'set-cookie': cookie(url, 'fl_session', '', 0) });
@@ -196,6 +251,10 @@ export default {
     try {
       if (url.pathname === '/auth/login') return login(env, url);
       if (url.pathname === '/auth/callback') return await callback(req, env, url);
+      if ((url.pathname === '/auth/signup' || url.pathname === '/auth/password') && req.method === 'POST') {
+        if (req.headers.get('origin') !== url.origin) return fail('Bad origin.', 403);
+        return await withPassword(req, env, url, url.pathname === '/auth/signup');
+      }
       if (url.pathname === '/auth/logout' && req.method === 'POST') {
         if (req.headers.get('origin') !== url.origin) return fail('Bad origin.', 403);
         const token = readCookie(req, 'fl_session');

@@ -146,3 +146,27 @@ test('settings are saved, and deleting the account removes everything', async ()
   assert.equal((await send('/api/me', { cookie: me })).status, 401);
   assert.equal(env.DB.raw.prepare("SELECT COUNT(*) AS n FROM flights").get().n, 0);
 });
+
+const password = (path, email, pass, origin) => send(path, { method: 'POST', body: { email, password: pass }, origin });
+const session = res => res.headers.getSetCookie()[0].split(';')[0];
+
+test('an email account can be created, signed in to and deleted', async () => {
+  const made = await password('/auth/signup', 'New@Example.com', 'correct horse');
+  assert.equal(made.status, 200);
+  assert.equal((await (await send('/api/me', { cookie: session(made) })).json()).user.email, 'new@example.com');
+  assert.equal((await password('/auth/signup', 'new@example.com', 'another one')).status, 409);
+  assert.equal((await password('/auth/password', 'new@example.com', 'wrong horse')).status, 401);
+  const back = await password('/auth/password', 'new@example.com', 'correct horse');
+  assert.equal(back.status, 200);
+  assert.ok(!JSON.stringify(env.DB.raw.prepare('SELECT * FROM passwords').all()).includes('correct horse'));
+  await send('/api/account', { method: 'DELETE', cookie: session(back) });
+  assert.equal((await password('/auth/password', 'new@example.com', 'correct horse')).status, 401);
+});
+
+test('short passwords, other websites and repeated guesses are refused', async () => {
+  assert.equal((await password('/auth/signup', 'a@example.com', 'short')).status, 400);
+  assert.equal((await password('/auth/signup', 'a@example.com', 'long enough', 'https://evil.test')).status, 403);
+  await password('/auth/signup', 'a@example.com', 'long enough');
+  for (let i = 0; i < 10; i++) assert.equal((await password('/auth/password', 'a@example.com', 'bad guess!')).status, 401);
+  assert.equal((await password('/auth/password', 'a@example.com', 'long enough')).status, 429);
+});

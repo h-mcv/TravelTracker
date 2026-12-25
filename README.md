@@ -30,6 +30,8 @@ After changing any code, run `npm run deploy`.
 - **Lookups reach back about one year.** Older flights are added by hand (two airports and a date).
 - **Allowance:** a lookup costs 2 AeroDataBox units; the RapidAPI Basic plan has 400 a month,
   so about 200 lookups, shared by everyone who uses your app. Each person is capped at 20 a day.
+- **Accounts:** people sign in with Google, or with an email and password. Emails are not
+  checked and there is no password reset.
 - **Set the allowed emails** during setup, or anyone who finds the address can use your allowance.
 - **Free plan terms:** non-commercial use, with a visible credit to AeroDataBox (already in the app).
 - **Connections:** the layover country is not counted as visited. There is a switch in Settings.

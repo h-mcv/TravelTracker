@@ -23,6 +23,8 @@ export const remote = {
   connect: flightIds => call('POST', '/api/journeys', { flightIds }),
   disconnect: id => call('DELETE', `/api/journeys/${id}`),
   settings: s => call('PUT', '/api/settings', s),
+  signUp: (email, password) => call('POST', '/auth/signup', { email, password }),
+  signIn: (email, password) => call('POST', '/auth/password', { email, password }),
   logout: () => call('POST', '/auth/logout'),
   deleteAccount: () => call('DELETE', '/api/account'),
 };

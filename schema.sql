@@ -24,3 +24,14 @@ CREATE TABLE IF NOT EXISTS lookups (
   count INTEGER NOT NULL,
   PRIMARY KEY (user_id, day)
 );
+CREATE TABLE IF NOT EXISTS passwords (
+  email TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  salt TEXT NOT NULL,
+  hash TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS wrong_passwords (
+  email TEXT PRIMARY KEY,
+  since INTEGER NOT NULL,
+  count INTEGER NOT NULL
+);

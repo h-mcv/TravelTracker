@@ -132,6 +132,30 @@ function refresh() {
 
 // ---------------------------------------------------------------- start up
 
+function passwordForm() {
+  let creating = false;
+  const email = el('input', { type: 'email', placeholder: 'Email', 'aria-label': 'Email', autocomplete: 'username', required: true });
+  const password = el('input', { type: 'password', placeholder: 'Password (8 characters or more)', 'aria-label': 'Password',
+    autocomplete: 'current-password', minlength: '8', required: true });
+  const error = el('p', { class: 'error', role: 'alert' });
+  const submit = el('button', { class: 'btn', type: 'submit' }, 'Sign in');
+  const swap = el('button', { class: 'btn alt', type: 'button', onclick: () => {
+    creating = !creating;
+    submit.textContent = creating ? 'Create account' : 'Sign in';
+    swap.textContent = creating ? 'I already have an account' : 'Create an account';
+    password.setAttribute('autocomplete', creating ? 'new-password' : 'current-password');
+    error.textContent = '';
+  } }, 'Create an account');
+  return el('form', { onsubmit: async e => {
+    e.preventDefault();
+    submit.disabled = true; error.textContent = '';
+    try {
+      await (creating ? app.api.signUp : app.api.signIn)(email.value, password.value);
+      location.replace('/');
+    } catch (err) { error.textContent = err.message; submit.disabled = false; }
+  } }, email, password, error, submit, swap);
+}
+
 function signInScreen() {
   atlas = ui = null;
   const problem = new URLSearchParams(location.search).get('signin');
@@ -143,7 +167,8 @@ function signInScreen() {
     el('h1', {}, 'Every flight you have taken.'),
     el('p', {}, 'Your map, your distances, your countries, and a wrapped at the end of every month and year.'),
     problem ? el('p', { class: 'error' }, messages[problem] || messages.failed) : null,
-    el('a', { class: 'btn', href: '/auth/login' }, 'Sign in with Google'),
+    passwordForm(),
+    el('a', { class: 'btn alt', href: '/auth/login' }, 'Sign in with Google'),
     el('a', { class: 'btn alt', href: '/?demo' }, 'Try the demo'),
     iphone && !standalone ? el('p', { class: 'note' }, 'For the full-screen app: tap Share, then "Add to Home Screen", and sign in from the new icon.') : null));
 }
