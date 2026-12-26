@@ -1,6 +1,6 @@
 // Story-style recap. It plays by itself: tap or swipe to move, hold to pause, swipe down to close.
 import { el, flag, countryName, number, distance, longDate, plural } from './dom.js';
-import { periodLabel } from './logic.js';
+import { periodLabel, label as short, modeOf, MODES } from './logic.js';
 import { loadWorld, setup, drawGlobe, geoOrthographic, geoPath, geoInterpolate, isVisible, line, dot } from './map.js';
 
 const AROUND_EARTH = 40075, TO_MOON = 384400;
@@ -9,7 +9,7 @@ const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const ease = t => 1 - (1 - t) ** 3;
 
 /** A number that rolls up from zero when its slide appears. */
-const counter = value => el('div', { class: 'huge', 'data-to': String(Math.round(value)) }, '0');
+export const counter = value => el('div', { class: 'huge', 'data-to': String(Math.round(value)) }, '0');
 
 function rollUp(root) {
   for (const node of root.querySelectorAll('[data-to]')) {
@@ -39,20 +39,20 @@ function guess(km, miles) {
     buttons[order.indexOf(1)].classList.add('right');
     verdict.textContent = right ? 'Spot on. Tap to see more.' : `It was ${number(real)} ${unit}. Tap to see more.`;
   } }, `${number(choices[i])} ${unit}`));
-  return { waits: true, nodes: [el('div', { class: 'kicker' }, 'Quick guess'), el('h2', {}, 'How far did you fly?'), ...buttons, verdict] };
+  return { waits: true, nodes: [el('div', { class: 'kicker' }, 'Quick guess'), el('h2', {}, 'How far did you go?'), ...buttons, verdict] };
 }
 
-/** Every flight drawing itself on a globe you can spin with a finger. */
-function globeSlide(s) {
+/** Every trip drawing itself on a globe you can spin with a finger. */
+export function globeSlide(s) {
   const canvas = el('canvas', { class: 'globe', 'aria-label': 'Globe of your flights' });
   return {
     seconds: 9,
-    nodes: [el('div', { class: 'kicker' }, 'Your routes'), el('h2', {}, plural(s.legs.length, 'line') + ' across the world'),
+    nodes: [el('div', { class: 'kicker' }, 'Your routes'), el('h2', {}, s.title || plural(s.legs.length, 'line') + ' across the world'),
       canvas, el('p', { class: 'hint' }, 'Drag to spin')],
     start() {
       let frame, world, spin = 0, tilt = 0, last = null, stopped = false;
       const view = setup(canvas), begun = performance.now();
-      const first = s.legs[0].from;
+      const first = s.legs[0]?.from || { lon: 0 };
       canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); last = [e.clientX, e.clientY]; };
       canvas.onpointermove = e => {
         if (!last) return;
@@ -69,12 +69,13 @@ function globeSlide(s) {
         ctx.clearRect(0, 0, w, h);
         drawGlobe(ctx, projection, world, s.countries);
         const path = geoPath(projection, ctx);
-        const reached = still() ? s.legs.length : seconds / Math.min(1, 5 / s.legs.length);
+        const reached = still() ? s.legs.length : seconds / Math.min(1, 5 / (s.legs.length || 1));
         ctx.lineCap = 'round'; ctx.strokeStyle = '#ffb547'; ctx.lineWidth = 2.2;
         s.legs.forEach((leg, i) => {
           const t = Math.min(1, reached - i);
           if (t <= 0) return;
           const along = geoInterpolate([leg.from.lon, leg.from.lat], [leg.to.lon, leg.to.lat]);
+          ctx.strokeStyle = modeOf(leg) === 'flight' ? '#ffb547' : '#5ee0c0';
           ctx.beginPath();
           path(t < 1 ? { type: 'LineString', coordinates: [along(0), along(t)] } : line(leg));
           ctx.stroke();
@@ -90,7 +91,7 @@ function globeSlide(s) {
   };
 }
 
-function flagSlide(s) {
+export function flagSlide(s) {
   const name = el('p', { class: 'verdict', role: 'status' }, 'Tap a flag');
   const fresh = s.newCountries.length;
   return { nodes: [el('div', { class: 'kicker' }, 'You visited'), counter(s.countries.length),
@@ -111,6 +112,19 @@ function monthChart(s, year) {
   return [el('div', { class: 'months' }, bars), picked];
 }
 
+/** Flights, drives, trains and ferries side by side. Tap one for its distance. */
+function modeSlide(s, miles) {
+  const picked = el('p', { class: 'verdict', role: 'status' }, 'Tap one for its distance');
+  const most = Math.max(...s.modes.map(m => m.count));
+  const favourite = MODES[s.modes[0].key];
+  return { nodes: [el('div', { class: 'kicker' }, 'Favourite way to travel'),
+    el('div', { class: 'emblem' }, favourite.icon), el('h2', {}, plural(s.modes[0].count, favourite.one, favourite.many)),
+    el('div', { class: 'modes' }, s.modes.map((m, i) => el('button', { onclick: () => {
+      picked.textContent = `${distance(m.km, miles)} by ${plural(m.count, MODES[m.key].one, MODES[m.key].many).replace(/^[\d,]+ /, '')}, about ${plural(Math.round(m.min / 60), 'hour')}`;
+    } }, el('span', {}, MODES[m.key].icon), el('i', {}, el('u', { style: `width:${m.count / most * 100}%;animation-delay:${i * .12}s` })), el('b', {}, number(m.count))))),
+    picked] };
+}
+
 export function slides(s, period, { miles, today, home }) {
   const year = period.type === 'year';
   const name = year ? period.key : periodLabel(period).split(' ')[0];
@@ -123,23 +137,24 @@ export function slides(s, period, { miles, today, home }) {
   const hours = Math.round(s.min / 60);
   const top = (label, item, text) => item && slide(label, el('div', { class: 'emblem' }, '✈'), el('h2', { class: 'xl' }, text(item)),
     el('p', {}, plural(item.count, 'time', 'times')));
-  const journey = (label, j) => slide(label, el('div', { class: 'hop' }, el('b', {}, j.from.iata),
-    el('span', {}, el('i', {}, '✈')), el('b', {}, j.to.iata)),
+  const mixed = s.trips > s.flights;
+  const journey = (label, j) => slide(label, el('div', { class: 'hop' }, el('b', {}, short(j.from)),
+    el('span', {}, el('i', {}, MODES[modeOf(j.legs[0])].icon)), el('b', {}, short(j.to))),
     el('h2', {}, `${j.from.city} to ${j.to.city}`), el('p', {}, `${distance(j.km, miles)} · ${longDate(j.date)}`));
 
-  const opening = slide(year ? 'Your year in the air' : 'Your month in the air', el('div', { class: 'huge zoom' }, name),
+  const opening = slide(`Your ${year ? 'year' : 'month'} ${mixed ? 'on the move' : 'in the air'}`, el('div', { class: 'huge zoom' }, name),
     el('p', {}, unfinished ? 'So far.' : 'Here is how it went.'), el('p', { class: 'hint' }, 'Tap to go on · hold to pause'));
   const count = slide('You took', counter(s.flights), el('h2', {}, s.flights === 1 ? 'flight' : 'flights'),
-    el('p', {}, `${plural(s.legs.length, 'take-off')} through ${plural(s.airports.length, 'airport')}.`));
+    el('p', {}, `${plural(s.flightLegs.length, 'take-off')} through ${plural(s.airports.length, 'airport')}.`));
   const far = slide('You travelled', counter(miles ? km * 0.621371 : km), el('h2', {}, miles ? 'miles' : 'kilometres'),
-    el('p', {}, compare), el('p', {}, `About ${plural(hours, 'hour')} in the air.`));
+    el('p', {}, compare), el('p', {}, `About ${plural(hours, 'hour')} ${mixed ? 'of travel' : 'in the air'}.`));
   const summary = { waits: true, party: true, nodes: [el('div', { class: 'kicker' }, `${periodLabel(period)} wrapped`),
     el('div', { class: 'tiles' }, [[s.flights, s.flights === 1 ? 'flight' : 'flights'], [miles ? km * 0.621371 : km, miles ? 'miles' : 'km'],
       [s.countries.length, s.countries.length === 1 ? 'country' : 'countries'], [hours, hours === 1 ? 'hour' : 'hours']].map(([v, label], i) =>
       el('div', { class: 'pop', style: `animation-delay:${i * .12}s` }, el('b', { 'data-to': String(Math.round(v)) }, '0'), el('span', {}, label)))),
     el('div', { class: 'flags' }, s.countries.map(flag).join(' '))] };
   const longest = s.longest && journey('Longest trip', s.longest);
-  const shared = [opening, count, guess(km, miles), far, globeSlide(s), flagSlide(s)];
+  const shared = [opening, s.flights ? count : null, guess(km, miles), far, mixed ? modeSlide(s, miles) : null, globeSlide(s), flagSlide(s)];
 
   if (!year) return [...shared, longest, summary].filter(Boolean);
   return [
@@ -163,9 +178,13 @@ const confetti = () => el('div', { class: 'confetti', 'aria-hidden': 'true' }, A
     `animation-delay:${(i % 10) * .15}s;animation-duration:${2.4 + (i % 5) * .35}s` })));
 
 export function openWrapped(app, s, period, { today, replay }) {
-  if (!s.flights) return;
+  if (!s.trips) return;
   const user = app.user();
-  const all = slides(s, period, { miles: user.miles, today, home: user.home });
+  play(slides(s, period, { miles: user.miles, today, home: user.home }), replay);
+}
+
+/** Shows slides full screen. `replay`, when given, is offered at the end. */
+export function play(all, replay) {
   let at = 0, spent = 0, held = false, frame, previous, stop, press = null;
 
   const bars = all.map(() => el('i', {}, el('u')));
@@ -207,7 +226,7 @@ export function openWrapped(app, s, period, { today, replay }) {
     const last = at === all.length - 1;
     stage.replaceChildren(...[slide.party && !still() ? confetti() : null,
       el('div', { class: 'slide' }, slide.nodes,
-        last ? el('button', { class: 'btn', onclick: () => { close(); replay(); } }, 'Watch the replay') : null,
+        last && replay ? el('button', { class: 'btn', onclick: () => { close(); replay(); } }, 'Watch the replay') : null,
         last ? el('button', { class: 'btn alt', onclick: () => { at = 0; show(); } }, 'Play again') : null)].filter(Boolean));
     rollUp(stage);
     stop = slide.start?.();

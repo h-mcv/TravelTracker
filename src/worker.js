@@ -1,6 +1,7 @@
 import { connectFlights, splitJourney, removeFlight } from '../public/js/logic.js';
 import { lookupFlight, LookupError } from './aerodatabox.js';
 import { cleanFlight, isDate } from './validate.js';
+import { readTicket, TicketError } from './gemini.js';
 
 const SESSION_DAYS = 180;
 const MAX_FLIGHTS = 3000;
@@ -153,6 +154,12 @@ async function saveJourneys(env, userId, before, after) {
   await env.DB.batch(changed.map(f => update.bind(f.journeyId, f.id, userId)));
 }
 
+const sameTrip = (a, b) => {
+  const end = p => p.iata || p.name || p.city;
+  return a.date === b.date && (a.mode || 'flight') === b.mode && a.number === b.number &&
+    end(a.from) === end(b.from) && end(a.to) === end(b.to) && (a.depLocal || '') === (b.depLocal || '');
+};
+
 const profile = u => ({ name: u.name, email: u.email, home: u.home ? JSON.parse(u.home) : null,
   countLayovers: !!u.count_layovers, miles: !!u.miles });
 
@@ -173,6 +180,20 @@ async function lookup(env, user, body) {
   }
 }
 
+async function ticket(env, user, body) {
+  const limit = +env.TICKETS_PER_DAY || 20;
+  const row = await env.DB.prepare(`INSERT INTO lookups (user_id, day, count) VALUES (?1, ?2, 1)
+    ON CONFLICT (user_id, day) DO UPDATE SET count = count + 1 RETURNING count`)
+    .bind(user.id, `ticket ${new Date().toISOString().slice(0, 10)}`).first();
+  if (row.count > limit) return fail('You have reached today\u2019s ticket limit. Try tomorrow or type the details.', 429);
+  try {
+    return json({ legs: await readTicket(env, body) });
+  } catch (e) {
+    if (e instanceof TicketError) return fail(e.message, e.status);
+    throw e;
+  }
+}
+
 async function api(req, env, url) {
   const user = await currentUser(req, env);
   if (!user) return fail('Please sign in.', 401);
@@ -182,7 +203,10 @@ async function api(req, env, url) {
   const body = method === 'POST' || method === 'PUT' ? await req.json().catch(() => ({})) : {};
   const route = `${method} ${path[0]}`;
 
-  if (route === 'GET me') return json({ user: profile(user), flights: await loadFlights(env, user.id) });
+  if (route === 'GET me') {
+    const row = await env.DB.prepare('SELECT codes FROM visited WHERE user_id = ?1').bind(user.id).first();
+    return json({ user: { ...profile(user), visited: row ? JSON.parse(row.codes) : [] }, flights: await loadFlights(env, user.id) });
+  }
 
   if (route === 'PUT settings') {
     let home = null;
@@ -199,13 +223,21 @@ async function api(req, env, url) {
 
   if (route === 'POST lookup') return lookup(env, user, body);
 
+  if (route === 'POST ticket') return ticket(env, user, body);
+
+  if (route === 'PUT visited') {
+    const codes = [...new Set(Array.isArray(body.codes) ? body.codes : [])].filter(c => /^[A-Z]{2}$/.test(c)).slice(0, 300);
+    await env.DB.prepare('INSERT INTO visited (user_id, codes) VALUES (?1, ?2) ON CONFLICT (user_id) DO UPDATE SET codes = ?2')
+      .bind(user.id, JSON.stringify(codes)).run();
+    return json({ ok: true });
+  }
+
   if (route === 'POST flights') {
     const flight = cleanFlight(body.flight);
-    if (!flight) return fail('That flight is missing an airport or a date.');
+    if (!flight) return fail('That trip is missing a start, an end or a date.');
     const flights = await loadFlights(env, user.id);
     if (flights.length >= MAX_FLIGHTS) return fail('Flight limit reached.');
-    if (flights.some(f => f.date === flight.date && f.number === flight.number &&
-      f.from.iata === flight.from.iata && f.to.iata === flight.to.iata)) return fail('You have already added that flight.', 409);
+    if (flights.some(f => sameTrip(f, flight))) return fail('You have already added that one.', 409);
     const id = crypto.randomUUID();
     await env.DB.prepare('INSERT INTO flights (id, user_id, data) VALUES (?1, ?2, ?3)')
       .bind(id, user.id, JSON.stringify(flight)).run();
@@ -236,7 +268,7 @@ async function api(req, env, url) {
   }
 
   if (route === 'DELETE account') {
-    await env.DB.batch(['flights', 'sessions', 'lookups', 'passwords']
+    await env.DB.batch(['flights', 'sessions', 'lookups', 'passwords', 'visited']
       .map(t => env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?1`).bind(user.id))
       .concat(env.DB.prepare('DELETE FROM users WHERE id = ?1').bind(user.id)));
     return json({ ok: true }, 200, { 'set-cookie': cookie(url, 'fl_session', '', 0) });

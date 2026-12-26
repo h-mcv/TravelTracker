@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { distanceKm, stats, connectFlights, removeFlight, checkConnection, shiftPeriod, toJourneys } from '../public/js/logic.js';
+import { distanceKm, stats, connectFlights, removeFlight, checkConnection, shiftPeriod, toJourneys, withYear } from '../public/js/logic.js';
+import { CONTINENTS, TOTAL, worldStats } from '../public/js/continents.js';
 
 const P = {
   DUB: { iata: 'DUB', cc: 'IE', lat: 53.4287, lon: -6.2621, city: 'Dublin' },
@@ -71,4 +72,33 @@ test('new countries compares with everything before', () => {
 
 test('periods step across a year boundary', () => {
   assert.equal(shiftPeriod({ type: 'month', key: '2026-01' }, -1).key, '2025-12');
+});
+
+const town = (city, cc, lat, lon) => ({ iata: '', city, name: city, cc, lat, lon });
+const drive = { id: 'r', mode: 'car', number: '', date: '2026-03-01', journeyId: null, km: 250, min: 200,
+  from: town('Galway', 'IE', 53.27, -9.05), to: town('Dublin', 'IE', 53.35, -6.26) };
+
+test('drives are counted apart from flights and never make a connection', () => {
+  const s = stats([drive, out[0]], year, opts);
+  assert.equal(s.flights, 1);
+  assert.equal(s.trips, 2);
+  assert.deepEqual(s.modes.map(m => m.key).sort(), ['car', 'flight']);
+  assert.equal(s.airports.length, 2);
+  assert.equal(checkConnection([drive, out[0]]).ok, false);
+});
+
+test('a ticket with no year gets the latest sensible one', () => {
+  assert.equal(withYear('12-20', '2026-12-26'), '2026-12-20');
+  assert.equal(withYear('01-05', '2026-12-26'), '2027-01-05');
+  assert.equal(withYear('08-01', '2026-03-01'), '2025-08-01');
+  assert.equal(withYear('2024-05-05', '2026-03-01'), '2024-05-05');
+  assert.equal(withYear('03-05', '2026-12-26'), '2026-03-05');
+  assert.equal(withYear('', '2026-03-01'), '');
+});
+
+test('there are 195 countries, each on one continent', () => {
+  assert.equal(TOTAL, 195);
+  assert.equal(new Set(CONTINENTS.flatMap(c => c.countries)).size, 195);
+  assert.equal(worldStats(['IE', 'US', 'HK']).seen, 3);
+  assert.equal(worldStats(['IE', 'US', 'HK']).countries, 2);
 });

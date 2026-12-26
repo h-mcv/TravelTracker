@@ -1,3 +1,4 @@
+import { isFlight, label } from './logic.js';
 import { geoPath, geoNaturalEarth1, geoOrthographic, geoInterpolate, geoGraticule10, feature, mesh } from '../vendor/geo.js';
 
 const C = { sea: '#0d1428', land: '#1d2744', border: '#35436d', visited: '#3d5a9a', grid: 'rgba(255,255,255,.05)',
@@ -18,8 +19,19 @@ const visitedShapes = (world, codes) => {
   return { type: 'FeatureCollection', features: world.shapes.filter(f => ids.has(f.id)) };
 };
 
+const GROUND = '#5ee0c0';
+const MAX_ZOOM = 160;
+
+// Above this zoom the flat map swaps in finer coastlines, fetched only when first needed.
+const FINE_ZOOM = 12;
+let finePromise;
+const loadFine = () => (finePromise ||= fetch('data/world-10m.json').then(r => r.json())
+  .then(w => ({ shapes: feature(w, w.objects.countries).features, borders: mesh(w, w.objects.countries) }))
+  .catch(() => { finePromise = null; return null; }));
+
 // Flat-map routes bow towards the top of the screen, like an airline route map.
 function arc(projection, leg) {
+  if (!isFlight(leg)) return geoPath(projection)(line(leg)) || ''; // land and sea trips stay direct
   // Across the date line an arc would cross the whole map, so keep the true path, which wraps round.
   if (Math.abs(leg.to.lon - leg.from.lon) > 180) return geoPath(projection)(line(leg)) || '';
   let a = projection([leg.from.lon, leg.from.lat]), b = projection([leg.to.lon, leg.to.lat]);
@@ -66,7 +78,7 @@ export class Atlas {
 
   airports() {
     const all = new Map();
-    for (const l of [...this.data.legs, ...this.data.future]) { all.set(l.from.iata, l.from); all.set(l.to.iata, l.to); }
+    for (const l of [...this.data.legs, ...this.data.future]) { all.set(label(l.from), l.from); all.set(label(l.to), l.to); }
     return [...all.values()];
   }
 
@@ -86,7 +98,7 @@ export class Atlas {
       const xy = focus.map(p => this.base([p.lon, p.lat]));
       const xs = xy.map(p => p[0]), ys = xy.map(p => p[1]);
       const spanX = Math.max(...xs) - Math.min(...xs), spanY = Math.max(...ys) - Math.min(...ys);
-      this.k = Math.max(1, Math.min(7, (this.w - 80) / (spanX || 1), (this.h - 130) / (spanY || 1)));
+      this.k = Math.max(1, Math.min(60, (this.w - 80) / (spanX || 1), (this.h - 130) / (spanY || 1)));
       this.tx = this.w / 2 - this.k * (Math.max(...xs) + Math.min(...xs)) / 2;
       this.ty = this.h / 2 - this.k * (Math.max(...ys) + Math.min(...ys)) / 2;
     }
@@ -116,7 +128,7 @@ export class Atlas {
   }
 
   zoomBy(factor, x, y) {
-    const k = Math.max(this.mode === 'globe' ? .8 : 1, Math.min(14, this.k * factor));
+    const k = Math.max(this.mode === 'globe' ? .8 : 1, Math.min(MAX_ZOOM, this.k * factor));
     const real = k / this.k;
     if (this.mode === 'flat') { this.tx = x - (x - this.tx) * real; this.ty = y - (y - this.ty) * real; }
     this.k = k;
@@ -135,14 +147,20 @@ export class Atlas {
     ctx.fillStyle = C.sea; ctx.fillRect(0, 0, w, h);
     if (this.mode === 'globe') return this.renderGlobe();
 
+    if (this.k > FINE_ZOOM && !this.fine) {
+      loadFine().then(fine => { if (fine && !this.fine) { this.fine = fine; this.paths = null; this.draw(); } });
+    }
     // The flat map only ever moves and scales, so its shapes are built once per size.
-    if (!this.paths) {
-      const path = geoPath(this.base), world = this.world;
+    const detailed = this.fine && this.k > FINE_ZOOM;
+    if (!this.paths || this.detailed !== !!detailed) {
+      this.detailed = !!detailed;
+      const path = geoPath(this.base), world = detailed ? { ...this.world, ...this.fine } : this.world;
       const p = geo => new Path2D(path(geo) || '');
       this.paths = {
         grid: p(geoGraticule10()), land: p({ type: 'FeatureCollection', features: world.shapes }),
         visited: p(visitedShapes(world, this.data.countries)), borders: p(world.borders),
-        routes: this.data.legs.map(l => new Path2D(arc(this.base, l))),
+        routes: this.data.legs.filter(isFlight).map(l => new Path2D(arc(this.base, l))),
+        ground: this.data.legs.filter(l => !isFlight(l)).map(l => new Path2D(arc(this.base, l))),
         future: this.data.future.map(l => new Path2D(arc(this.base, l))),
       };
     }
@@ -156,6 +174,8 @@ export class Atlas {
     ctx.lineCap = 'round';
     ctx.strokeStyle = C.route; ctx.lineWidth = 1.6 / k;
     for (const r of paths.routes) ctx.stroke(r);
+    ctx.strokeStyle = GROUND;
+    for (const r of paths.ground) ctx.stroke(r);
     ctx.strokeStyle = C.future; ctx.setLineDash([5 / k, 4 / k]);
     for (const r of paths.future) ctx.stroke(r);
     ctx.restore();
@@ -173,7 +193,7 @@ export class Atlas {
     ctx.lineWidth = 1.8; ctx.lineCap = 'round';
     for (const [legs, colour, dash] of [[this.data.legs, C.route, []], [this.data.future, C.future, [5, 4]]]) {
       ctx.strokeStyle = colour; ctx.setLineDash(dash);
-      for (const l of legs) { ctx.beginPath(); path(line(l)); ctx.stroke(); }
+      for (const l of legs) { ctx.strokeStyle = isFlight(l) ? colour : GROUND; ctx.beginPath(); path(line(l)); ctx.stroke(); }
     }
     ctx.setLineDash([]);
     this.renderPoints(p => (isVisible(projection, p) ? projection([p.lon, p.lat]) : null));
@@ -190,9 +210,9 @@ export class Atlas {
       const xy = project(p);
       if (!xy) continue;
       dot(ctx, xy[0], xy[1], 2.6, C.dot);
-      if (labelled && !taken.some(t => Math.abs(t[0] - xy[0]) < 24 && Math.abs(t[1] - xy[1]) < 12)) {
+      if (labelled && !taken.some(t => Math.abs(t[0] - xy[0]) < 34 && Math.abs(t[1] - xy[1]) < 12)) {
         taken.push(xy);
-        ctx.fillStyle = '#dfe5fb'; ctx.fillText(p.iata, xy[0], xy[1] - 7);
+        ctx.fillStyle = '#dfe5fb'; ctx.fillText(label(p), xy[0], xy[1] - 7);
       }
     }
     const xy = home && project(home);
@@ -220,4 +240,4 @@ export function drawGlobe(ctx, projection, world, countries) {
   ctx.beginPath(); path(world.borders); ctx.strokeStyle = C.border; ctx.lineWidth = .6; ctx.stroke();
 }
 
-export { geoInterpolate, geoOrthographic, geoPath, setup, line, dot };
+export { geoNaturalEarth1, geoInterpolate, geoOrthographic, geoPath, setup, line, dot };

@@ -1,5 +1,5 @@
 // Made-up flights for trying the app out. Dates are relative to today.
-import { distanceKm, estimateMinutes } from './logic.js';
+import { distanceKm, estimateMinutes, estimateTrip } from './logic.js';
 
 const A = (iata, city, cc, lat, lon) => ({ iata, name: city, city, cc, lat, lon });
 const P = {
@@ -27,5 +27,16 @@ export function demoData(today) {
     return { id: `d${i}`, journeyId: journey || null, number, date: ago(days), from: P[a], to: P[b], airline, aircraft,
       km, min: estimateMinutes(km), depLocal: null, arrLocal: null, depUtc: null, arrUtc: null, source: 'manual' };
   });
-  return { user: { name: 'Demo', email: '', home: P.DUB, countLayovers: false, miles: false }, flights };
+  const town = (city, cc, lat, lon) => ({ iata: '', name: city, city, cc, lat, lon });
+  const ground = [
+    [130, 'car', town('Dublin', 'IE', 53.3498, -6.2603), town('Galway', 'IE', 53.2707, -9.0568)],
+    [60, 'train', town('Dublin', 'IE', 53.3498, -6.2603), town('Belfast', 'GB', 54.5973, -5.9301)],
+    [200, 'ferry', town('Rosslare Harbour', 'IE', 52.2497, -6.3401), town('Cherbourg', 'FR', 49.6337, -1.6222)],
+  ];
+  ground.forEach(([days, mode, from, to], i) => {
+    const { km, min } = estimateTrip(mode, distanceKm(from, to));
+    flights.push({ id: `g${i}`, journeyId: null, mode, number: '', date: ago(days), from, to, airline: '', aircraft: '',
+      km, min, depLocal: null, arrLocal: null, depUtc: null, arrUtc: null, source: 'manual' });
+  });
+  return { user: { name: 'Demo', email: '', home: P.DUB, countLayovers: false, miles: false, visited: ['ES', 'GR', 'MA'] }, flights };
 }

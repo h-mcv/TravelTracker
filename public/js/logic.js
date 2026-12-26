@@ -12,11 +12,42 @@ export function distanceKm(a, b) {
 
 export const estimateMinutes = km => Math.round(km / 780 * 60 + 30);
 
+export const MODES = {
+  flight: { icon: '✈️', one: 'flight', many: 'flights' },
+  car: { icon: '🚗', one: 'drive', many: 'drives', bend: 1.3, kmh: 70 },
+  bus: { icon: '🚌', one: 'bus trip', many: 'bus trips', bend: 1.3, kmh: 50 },
+  train: { icon: '🚆', one: 'train trip', many: 'train trips', bend: 1.2, kmh: 90 },
+  ferry: { icon: '⛴️', one: 'ferry', many: 'ferries', bend: 1.1, kmh: 35 },
+};
+export const modeOf = leg => (MODES[leg.mode] ? leg.mode : 'flight');
+export const isFlight = leg => modeOf(leg) === 'flight';
+/** Short name for one end of a trip: the airport code, or the town. */
+export const label = p => p.iata || p.city || p.name;
+
+/** Roads and rails wind, so a straight line between two towns is stretched. */
+export function estimateTrip(mode, straightKm) {
+  if (mode === 'flight') return { km: Math.round(straightKm), min: estimateMinutes(straightKm) };
+  const { bend, kmh } = MODES[mode];
+  const km = Math.max(1, Math.round(straightKm * bend));
+  return { km, min: Math.max(1, Math.round(km / kmh * 60)) };
+}
+
+/** Tickets often print no year. Take the latest such day that is no more than a month ahead. */
+export function withYear(date, today) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return date;
+  const match = /(\d{2})-(\d{2})$/.exec(date || '');
+  if (!match) return '';
+  const year = +today.slice(0, 4);
+  const limit = new Date(Date.parse(today) + 30 * 864e5).toISOString().slice(0, 10);
+  return [year + 1, year, year - 1].map(y => `${y}-${match[1]}-${match[2]}`).find(d => d <= limit) || '';
+}
+
 const dayNumber = date => Date.parse(date + 'T00:00:00Z') / 86400000;
 const sortKey = f => f.depUtc || `${f.date}T${f.depLocal || '12:00'}`;
-const near = (a, b) => a.iata === b.iata || distanceKm(a, b) <= CONNECTION_MAX_KM;
+const near = (a, b) => (a.iata && a.iata === b.iata) || distanceKm(a, b) <= CONNECTION_MAX_KM;
 
 function chains(a, b) {
+  if (!isFlight(a) || !isFlight(b)) return false; // only flights make connections
   if (!near(a.to, b.from)) return false;
   if (a.arrUtc && b.depUtc) {
     const hours = (Date.parse(b.depUtc) - Date.parse(a.arrUtc)) / 36e5;
@@ -152,21 +183,27 @@ export function stats(flights, period, { today, home = null, countLayovers = fal
   const flown = toJourneys(flights.filter(f => f.date <= today));
   const journeys = flown.filter(j => inPeriod(j.date, period));
   const legs = journeys.flatMap(j => j.legs);
-  const airports = new Map(), airlines = new Map(), aircraft = new Map(), routes = new Map(), months = new Map();
-  for (const l of legs) {
+  const flightLegs = legs.filter(isFlight);
+  const airports = new Map(), airlines = new Map(), aircraft = new Map(), routes = new Map(), months = new Map(), modes = new Map();
+  for (const l of flightLegs) {
     tally(airports, l.from.iata, l.from);
     tally(airports, l.to.iata, l.to);
     tally(airlines, l.airline);
     tally(aircraft, l.aircraft);
   }
   for (const j of journeys) {
-    tally(routes, [j.from.iata, j.to.iata].sort().join(' – '));
+    tally(routes, [label(j.from), label(j.to)].sort().join(' – '));
     tally(months, j.date.slice(0, 7));
+    const key = modeOf(j.legs[0]);
+    const entry = modes.get(key) || { key, count: 0, km: 0, min: 0 };
+    entry.count++; entry.km += j.km; entry.min += j.min;
+    modes.set(key, entry);
   }
   const countries = countryCodes(journeys, countLayovers);
   const before = period.type === 'all' ? new Set()
     : countryCodes(flown.filter(j => j.date < period.key), countLayovers);
-  const byKm = [...journeys].sort((a, b) => b.km - a.km);
+  const flightJourneys = journeys.filter(j => isFlight(j.legs[0]));
+  const byKm = [...(flightJourneys.length ? flightJourneys : journeys)].sort((a, b) => b.km - a.km);
   let furthest = null;
   if (home) {
     for (const j of journeys) for (const p of [j.from, j.to]) {
@@ -175,8 +212,10 @@ export function stats(flights, period, { today, home = null, countLayovers = fal
     }
   }
   return {
-    journeys, legs,
-    flights: journeys.length,
+    journeys, legs, flightLegs,
+    trips: journeys.length,
+    flights: flightJourneys.length,
+    modes: [...modes.values()].sort((a, b) => b.count - a.count || b.km - a.km),
     km: legs.reduce((s, l) => s + l.km, 0),
     min: legs.reduce((s, l) => s + l.min, 0),
     countries: [...countries].sort(),

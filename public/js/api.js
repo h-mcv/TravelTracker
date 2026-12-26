@@ -1,4 +1,4 @@
-import { connectFlights, splitJourney, removeFlight, distanceKm, estimateMinutes } from './logic.js';
+import { connectFlights, splitJourney, removeFlight, distanceKm, estimateTrip } from './logic.js';
 import { demoData } from './demo.js';
 
 async function call(method, path, body) {
@@ -25,6 +25,8 @@ export const remote = {
   settings: s => call('PUT', '/api/settings', s),
   signUp: (email, password) => call('POST', '/auth/signup', { email, password }),
   signIn: (email, password) => call('POST', '/auth/password', { email, password }),
+  ticket: (data, type) => call('POST', '/api/ticket', { data, type }),
+  visited: codes => call('PUT', '/api/visited', { codes }),
   logout: () => call('POST', '/auth/logout'),
   deleteAccount: () => call('DELETE', '/api/account'),
 };
@@ -39,8 +41,8 @@ export function demo(today) {
     me: async () => ({ user: data.user, ...flights() }),
     lookup: async () => { throw new Error('Flight lookup is switched off in the demo. Enter it by hand to try it.'); },
     addFlight: async flight => {
-      const km = Math.round(distanceKm(flight.from, flight.to));
-      const full = { ...flight, km, min: flight.min || estimateMinutes(km), id: `new${next++}`, journeyId: null };
+      const guess = estimateTrip(flight.mode || 'flight', distanceKm(flight.from, flight.to));
+      const full = { ...flight, km: guess.km, min: flight.min || guess.min, id: `new${next++}`, journeyId: null };
       data.flights.push(full);
       return { flight: full };
     },
@@ -53,6 +55,8 @@ export function demo(today) {
     },
     disconnect: async id => { data.flights = splitJourney(data.flights, id); return flights(); },
     settings: async s => { Object.assign(data.user, s); },
+    ticket: async () => { throw new Error('Ticket reading is switched off in the demo.'); },
+    visited: async codes => { data.user.visited = codes; },
     logout: async () => {},
     deleteAccount: async () => {},
   };

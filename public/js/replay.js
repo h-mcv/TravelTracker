@@ -1,11 +1,13 @@
 // Flies every flight in order on a globe that follows the plane.
 import { el, number, longDate, distance } from './dom.js';
+import { MODES, modeOf, label as short } from './logic.js';
 import { loadWorld, setup, drawGlobe, geoOrthographic, geoPath, geoInterpolate, isVisible, line, dot } from './map.js';
 
 const TURN = 0.7; // seconds spent swinging round to the next departure
 const smooth = t => t * t * (3 - 2 * t);
 const flyTime = km => Math.max(1.6, Math.min(4.5, 1.4 + km / 3000));
-const zoomFor = km => Math.max(1.1, Math.min(4.5, 3600 / (km + 400)));
+// Short trips on land get a much closer camera than flights.
+const zoomFor = leg => Math.max(1.1, modeOf(leg) === 'flight' ? Math.min(4.5, 3600 / (leg.km + 400)) : Math.min(30, 4000 / (leg.km + 100)));
 
 // A plane seen from above, nose pointing right: one side is listed and mirrored for the other.
 const WING = [[17, 0], [15, -2], [5, -2.5], [-3, -15], [-7, -15], [-3, -2.5], [-10, -2], [-14, -7], [-16.5, -7], [-14.5, 0]];
@@ -44,7 +46,7 @@ export async function openReplay(app, s, label) {
     el('div', { class: 'map' }, canvas, el('div', { class: 'hud' }, date, big, sub)),
     el('div', { class: 'controls' },
       el('div', { class: 'stats' },
-        el('div', { class: 'stat' }, nFlights, el('span', {}, 'flights')),
+        el('div', { class: 'stat' }, nFlights, el('span', {}, s.trips === s.flights ? 'flights' : 'trips')),
         el('div', { class: 'stat' }, nDistance, el('span', {}, miles ? 'miles' : 'km')),
         el('div', { class: 'stat' }, nCountries, el('span', {}, 'countries'))),
       el('div', { class: 'line' }, play, scrub, speed),
@@ -70,11 +72,11 @@ export async function openReplay(app, s, label) {
     const plane = seg.path(progress);
 
     // Camera: swing between legs, then stay on the plane.
-    let look = plane, zoom = zoomFor(seg.leg.km);
+    let look = plane, zoom = zoomFor(seg.leg);
     if (into < seg.turn) {
       const before = segments[index - 1], t = smooth(into / seg.turn);
       look = geoInterpolate([before.leg.to.lon, before.leg.to.lat], plane)(t);
-      zoom = zoomFor(before.leg.km) * (1 - t) + zoom * t;
+      zoom = zoomFor(before.leg) * (1 - t) + zoom * t;
     }
     const { ctx, w, h } = view;
     const projection = geoOrthographic().rotate([-look[0], -look[1]]).translate([w / 2, h / 2 + 20])
@@ -100,19 +102,28 @@ export async function openReplay(app, s, label) {
     for (const a of [seg.leg.from, seg.leg.to]) {
       if (!isVisible(projection, a)) continue;
       const [x, y] = projection([a.lon, a.lat]);
-      dot(ctx, x, y, 4, '#fff'); ctx.fillStyle = '#fff'; ctx.fillText(a.iata, x, y - 10);
+      dot(ctx, x, y, 4, '#fff'); ctx.fillStyle = '#fff'; ctx.fillText(short(a), x, y - 14);
     }
     if (home && isVisible(projection, home)) { const [x, y] = projection([home.lon, home.lat]); dot(ctx, x, y, 3, '#5ee0c0'); }
 
-    // The plane points along its path on screen.
+    // The plane points along its path on screen. Other transport stays upright and faces the way it is going.
     const here = projection(plane);
     const a = projection(seg.path(Math.max(0, progress - 0.01))), b = projection(seg.path(Math.min(1, progress + 0.01)));
-    ctx.save(); ctx.translate(here[0], here[1]); ctx.rotate(Math.atan2(b[1] - a[1], b[0] - a[0]));
-    drawPlane(ctx);
-    ctx.fillStyle = '#ffb547'; ctx.strokeStyle = '#20140a'; ctx.lineWidth = 1.5; ctx.fill(); ctx.stroke(); ctx.restore();
+    ctx.save(); ctx.translate(here[0], here[1]);
+    const mode = modeOf(seg.leg);
+    if (mode === 'flight') {
+      ctx.rotate(Math.atan2(b[1] - a[1], b[0] - a[0]));
+      drawPlane(ctx);
+      ctx.fillStyle = '#ffb547'; ctx.strokeStyle = '#20140a'; ctx.lineWidth = 1.5; ctx.fill(); ctx.stroke();
+    } else {
+      if (b[0] > a[0]) ctx.scale(-1, 1); // the emoji face left
+      ctx.font = '30px sans-serif'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff';
+      ctx.fillText(MODES[mode].icon, 0, 0);
+    }
+    ctx.restore();
 
     date.textContent = longDate(seg.leg.date);
-    big.textContent = `${seg.leg.from.iata} → ${seg.leg.to.iata}`;
+    big.textContent = `${short(seg.leg.from)} → ${short(seg.leg.to)}`;
     sub.textContent = [`${seg.leg.from.city} to ${seg.leg.to.city}`, distance(seg.leg.km, miles), seg.leg.airline].filter(Boolean).join(' · ');
     const flown = done.reduce((sum, d) => sum + d.leg.km, 0) + (progress < 1 ? seg.leg.km * progress : 0);
     nFlights.textContent = done.filter(d => d.last).length;

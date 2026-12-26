@@ -35,3 +35,7 @@ CREATE TABLE IF NOT EXISTS wrong_passwords (
   since INTEGER NOT NULL,
   count INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS visited (
+  user_id TEXT PRIMARY KEY,
+  codes TEXT NOT NULL
+);

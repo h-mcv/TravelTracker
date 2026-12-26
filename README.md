@@ -32,6 +32,11 @@ After changing any code, run `npm run deploy`.
   so about 200 lookups, shared by everyone who uses your app. Each person is capped at 20 a day.
 - **Accounts:** people sign in with Google, or with an email and password. Emails are not
   checked and there is no password reset.
+- **Ticket reading** needs a Gemini API key from https://aistudio.google.com/apikey, saved with
+  `npx wrangler secret put GEMINI_API_KEY`. Each person is capped at 20 tickets a day. Google's free
+  tier may use what is sent to improve its products, and tickets show names and booking codes.
+- **Other transport:** distances and times for drives, buses, trains and ferries are estimates.
+- **Offline:** the app and your trips are kept on the phone. Trips typed in offline sync later.
 - **Set the allowed emails** during setup, or anyone who finds the address can use your allowance.
 - **Free plan terms:** non-commercial use, with a visible credit to AeroDataBox (already in the app).
 - **Connections:** the layover country is not counted as visited. There is a switch in Settings.

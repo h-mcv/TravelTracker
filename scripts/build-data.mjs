@@ -46,6 +46,7 @@ for (const a2 of Object.keys(countries.getAlpha2Codes())) numeric[a2] = countrie
 writeFileSync(root + 'public/data/iso.json', JSON.stringify(numeric));
 
 copyFileSync(root + 'node_modules/world-atlas/countries-50m.json', root + 'public/data/world.json');
+copyFileSync(root + 'node_modules/world-atlas/countries-10m.json', root + 'public/data/world-10m.json');
 
 await build({
   stdin: {

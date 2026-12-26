@@ -1,14 +1,18 @@
 import { el, distance, number, localDay } from './dom.js';
 import { remote, demo } from './api.js';
-import { stats, shiftPeriod, periodLabel } from './logic.js';
+import { stats, shiftPeriod, periodLabel, isFlight, MODES } from './logic.js';
 import { Atlas, loadWorld } from './map.js';
-import { addFlight, flightList, settings } from './sheets.js';
+import { flightList, settings } from './sheets.js';
+import { addFlight } from './add.js';
+import { openCountries } from './countries.js';
 import { openReplay } from './replay.js';
 import { openWrapped } from './wrapped.js';
 
 const root = document.getElementById('app');
 const today = localDay();
 const CACHE = 'flightlog-data';
+// Trips added while offline wait here until the server can be reached.
+const OUTBOX = 'flightlog-outbox';
 const inDemo = new URLSearchParams(location.search).has('demo');
 const store = {
   get: key => { try { return localStorage.getItem(key); } catch { return null; } },
@@ -19,12 +23,42 @@ const store = {
 const state = { user: null, flights: [], period: { type: 'year', key: today.slice(0, 4) } };
 let atlas, ui;
 
+const outbox = () => {
+  try { return JSON.parse(store.get(OUTBOX) || '[]').filter(t => t.owner === state.user?.email); } catch { return []; }
+};
+const setOutbox = list => store.set(OUTBOX, JSON.stringify(list));
+const newId = () => `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+let syncing = false;
+async function sync() {
+  if (inDemo || syncing || !state.user) return;
+  syncing = true;
+  try {
+    for (const waiting of outbox()) {
+      const { id, owner, pending, journeyId, ...trip } = waiting;
+      let added = null;
+      try { added = (await app.api.addFlight(trip)).flight; }
+      catch (e) { if (e.status !== 409) break; } // 409: it is already saved
+      setOutbox(outbox().filter(t => t.id !== id));
+      state.flights = state.flights.filter(f => f.id !== id).concat(added || []);
+      changed();
+    }
+  } finally { syncing = false; }
+}
+
 const app = {
   api: inDemo ? demo(today) : remote,
   user: () => state.user,
   flights: () => state.flights,
   async add(flight) {
-    const { flight: added } = await app.api.addFlight(flight);
+    let added;
+    try {
+      added = (await app.api.addFlight(flight)).flight;
+    } catch (e) {
+      if (e.status !== 0 || inDemo) throw e;
+      added = { ...flight, id: newId(), journeyId: null, pending: true, owner: state.user.email };
+      setOutbox([...outbox(), added]);
+    }
     state.flights = [...state.flights, added];
     // Jump to the period the new flight belongs to, so it is visible.
     const size = state.period.type === 'month' ? 7 : 4;
@@ -32,7 +66,19 @@ const app = {
     changed();
     return added;
   },
-  async remove(id) { apply(await app.api.deleteFlight(id)); },
+  async remove(id) {
+    if (id.startsWith('pending-')) {
+      setOutbox(outbox().filter(t => t.id !== id));
+      state.flights = state.flights.filter(f => f.id !== id);
+      return changed();
+    }
+    apply(await app.api.deleteFlight(id));
+  },
+  async saveVisited(codes) {
+    await app.api.visited(codes);
+    state.user = { ...state.user, visited: codes };
+    changed();
+  },
   async connect(ids) { apply(await app.api.connect(ids)); },
   async disconnect(id) { apply(await app.api.disconnect(id)); },
   async saveSettings(change) {
@@ -43,6 +89,8 @@ const app = {
   },
   async signOut() {
     if (inDemo) return location.assign('/');
+    if (outbox().length && !window.confirm('Some trips have not synced yet and will be lost. Sign out anyway?')) return;
+    store.remove(OUTBOX);
     await app.api.logout().catch(() => {});
     store.remove(CACHE);
     location.reload();
@@ -54,7 +102,7 @@ const app = {
   },
 };
 
-function apply(result) { state.flights = result.flights; changed(); }
+function apply(result) { state.flights = [...result.flights, ...outbox()]; changed(); }
 
 function changed() {
   if (!inDemo) store.set(CACHE, JSON.stringify({ user: state.user, flights: state.flights }));
@@ -84,7 +132,7 @@ function wrappedNews() {
   const [year, mm, dd] = today.split('-').map(Number);
   const yearKey = mm === 12 && dd >= 15 ? year : mm === 1 ? year - 1 : null;
   const due = [yearKey && { type: 'year', key: String(yearKey) }, month].filter(Boolean);
-  return due.find(p => !store.get(`seen-${p.key}`) && statsFor(p).flights > 0) || null;
+  return due.find(p => !store.get(`seen-${p.key}`) && statsFor(p).trips > 0) || null;
 }
 
 function showWrapped(period) {
@@ -109,6 +157,10 @@ function refresh() {
   const news = wrappedNews();
   const action = (label, onclick, off) => el('button', { onclick, disabled: off }, label);
 
+  const others = s.modes.filter(m => m.key !== 'flight')
+    .map(m => `${MODES[m.key].icon} ${m.count} ${m.count === 1 ? MODES[m.key].one : MODES[m.key].many}`).join(' · ');
+  const waiting = state.flights.filter(f => f.pending).length;
+
   ui.panel.replaceChildren(...[
     news ? el('button', { class: 'banner', onclick: () => showWrapped(news) },
       `Your ${periodLabel(news)} wrapped is ready`, el('span', {}, '›')) : null,
@@ -120,11 +172,14 @@ function refresh() {
       stat(number(user.miles ? s.km * 0.621371 : s.km), user.miles ? 'miles' : 'km'),
       stat(number(s.countries.length), s.countries.length === 1 ? 'country' : 'countries'),
       stat(number(s.min / 60), 'hours')),
+    others ? el('p', { class: 'also' }, others) : null,
+    waiting ? el('p', { class: 'also' }, `${waiting} saved on this phone, waiting to sync`) : null,
     el('div', { class: 'actions' },
-      action('Flights', () => flightList(app, [...s.journeys, ...stats(upcoming, period, { today: '9999-12-31' }).journeys], periodLabel(period)), !state.flights.length),
-      action('Replay', () => openReplay(app, s, periodLabel(period)), !s.flights),
-      action('Wrapped', () => showWrapped(period), !s.flights || period.type === 'all')),
-    el('button', { class: 'plus', 'aria-label': 'Add a flight', onclick: () => addFlight(app) }, '+'),
+      action('Trips', () => flightList(app, [...s.journeys, ...stats(upcoming, period, { today: '9999-12-31' }).journeys], periodLabel(period)), !state.flights.length),
+      action('Replay', () => openReplay(app, s, periodLabel(period)), !s.trips),
+      action('Wrapped', () => showWrapped(period), !s.trips || period.type === 'all'),
+      action('Countries', () => openCountries(app, today))),
+    el('button', { class: 'plus', 'aria-label': 'Add a trip', onclick: () => addFlight(app) }, '+'),
   ].filter(Boolean));
 
   atlas?.set({ legs: s.legs, future: upcoming, countries: s.countries, home: user.home });
@@ -178,7 +233,8 @@ async function start() {
   let saved = null;
   if (!inDemo) { try { saved = JSON.parse(store.get(CACHE)); } catch { /* ignore a damaged cache */ } }
   const show = async data => {
-    state.user = data.user; state.flights = data.flights;
+    state.user = data.user;
+    state.flights = [...data.flights.filter(f => !f.pending), ...(inDemo ? [] : outbox())];
     if (!ui) {
       build();
       const world = await loadWorld();
@@ -190,7 +246,8 @@ async function start() {
   try {
     const data = await app.api.me();
     await show(data);
-    if (!inDemo) store.set(CACHE, JSON.stringify(data));
+    if (!inDemo) store.set(CACHE, JSON.stringify({ user: state.user, flights: state.flights }));
+    sync();
   } catch (e) {
     if (e.status === 401) { store.remove(CACHE); signInScreen(); }
     else if (!saved) root.replaceChildren(el('div', { class: 'signin' }, el('p', {}, e.message),
@@ -199,4 +256,6 @@ async function start() {
   }
 }
 
+window.addEventListener('online', sync);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 start();

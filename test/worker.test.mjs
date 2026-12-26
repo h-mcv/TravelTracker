@@ -170,3 +170,26 @@ test('short passwords, other websites and repeated guesses are refused', async (
   for (let i = 0; i < 10; i++) assert.equal((await password('/auth/password', 'a@example.com', 'bad guess!')).status, 401);
   assert.equal((await password('/auth/password', 'a@example.com', 'long enough')).status, 429);
 });
+
+test('drives and visited countries are saved, and tickets are read without storing them', async () => {
+  const cookie = session(await password('/auth/signup', 'trips@example.com', 'long enough'));
+  const place = (city, lat, lon) => ({ city, name: city, cc: 'IE', lat, lon });
+  const trip = { mode: 'car', date: '2026-04-01', from: place('Galway', 53.27, -9.05), to: place('Dublin', 53.35, -6.26) };
+  const saved = await send('/api/flights', { method: 'POST', cookie, body: { flight: trip } });
+  assert.equal(saved.status, 201);
+  assert.ok((await saved.json()).flight.km > 186);
+  assert.equal((await send('/api/flights', { method: 'POST', cookie, body: { flight: trip } })).status, 409);
+  assert.equal((await send('/api/flights', { method: 'POST', cookie, body: { flight: { ...trip, mode: 'rocket' } } })).status, 400);
+
+  await send('/api/visited', { method: 'PUT', cookie, body: { codes: ['FR', 'nonsense', 'FR'] } });
+  assert.deepEqual((await (await send('/api/me', { cookie })).json()).user.visited, ['FR']);
+
+  const ticket = () => send('/api/ticket', { method: 'POST', cookie, body: { data: 'aGk=', type: 'image/jpeg' } });
+  assert.equal((await ticket()).status, 503);
+  env.GEMINI_API_KEY = 'k';
+  upstream = () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '[{"mode":"train","fromPlace":"Cork","toPlace":"Dublin"}]' }] } }] }));
+  const read = await (await ticket()).json();
+  assert.equal(read.legs[0].fromPlace, 'Cork');
+  assert.equal(asked.headers['x-goog-api-key'], 'k');
+  delete env.GEMINI_API_KEY;
+});
