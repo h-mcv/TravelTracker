@@ -275,3 +275,4 @@ canvas.globe { height: min(46vh, 380px); cursor: grab; }
 .country:disabled { color: var(--text); }
 .tick { color: var(--accent); font-weight: 700; font-size: 14px; }
 .list .searching h3 { display: none; }
+.tools-row .chips button { background: var(--card); color: var(--text); }

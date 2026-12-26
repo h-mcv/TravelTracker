@@ -89,7 +89,7 @@ function openList(app, today) {
     return { name: c.name, rows, node: el('section', {}, el('h3', {}, c.name), rows.map(r => r.row)) };
   });
   const none = el('p', { class: 'note', hidden: true }, 'No country by that name.');
-  const search = el('input', { type: 'search', placeholder: 'Find a country', autocomplete: 'off', oninput: () => {
+  const filter = () => {
     const q = search.value.trim();
     body.classList.toggle('searching', !!q); // results only, without continent headings
     for (const g of groups) {
@@ -97,10 +97,11 @@ function openList(app, today) {
       g.node.hidden = g.rows.every(r => r.row.hidden);
     }
     none.hidden = groups.some(g => !g.node.hidden);
-  } });
+  };
+  const search = el('input', { type: 'search', placeholder: 'Find a country', autocomplete: 'off', oninput: () => filter() });
   const body = el('div', { class: 'body' }, count, groups.map(g => g.node), none);
   const jumps = el('div', { class: 'chips' }, groups.map(g => el('button', { onclick: () => {
-    search.value = ''; search.oninput();
+    search.value = ''; filter();
     g.node.scrollIntoView({ block: 'start' });
   } }, g.name)));
   const overlay = el('div', { class: 'overlay list' },
