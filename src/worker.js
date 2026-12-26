@@ -1,11 +1,10 @@
-import { connectFlights, splitJourney, removeFlight, applyTimings } from '../public/js/logic.js';
+import { connectFlights, splitJourney, removeFlight } from '../public/js/logic.js';
 import { lookupFlight, LookupError } from './aerodatabox.js';
 import { cleanFlight, isDate } from './validate.js';
 import { readTicket, TicketError } from './gemini.js';
 
 const SESSION_DAYS = 180;
 const MAX_FLIGHTS = 3000;
-const MAX_TIMINGS = 500;
 const MAX_WRONG = 10;            // wrong passwords per email
 const WRONG_WINDOW = 15 * 6e4;   // in this long
 
@@ -144,9 +143,7 @@ async function currentUser(req, env) {
 
 async function loadFlights(env, userId) {
   const { results } = await env.DB.prepare('SELECT id, journey_id, data FROM flights WHERE user_id = ?1').bind(userId).all();
-  const flights = results.map(r => ({ ...JSON.parse(r.data), id: r.id, journeyId: r.journey_id }));
-  const timings = await env.DB.prepare('SELECT started AS start, ended AS end FROM timings WHERE user_id = ?1').bind(userId).all();
-  return applyTimings(flights, timings.results);
+  return results.map(r => ({ ...JSON.parse(r.data), id: r.id, journeyId: r.journey_id }));
 }
 
 async function saveJourneys(env, userId, before, after) {
@@ -197,21 +194,6 @@ async function ticket(env, user, body) {
   }
 }
 
-// Called by the iPhone shortcut, which has no cookie, so the long random address is the password.
-async function hook(req, env, token) {
-  const owner = await env.DB.prepare('SELECT user_id FROM hooks WHERE token_hash = ?1').bind(await hash(token)).first();
-  if (!owner) return fail('This timing link is no longer valid. Make a new one in Settings.', 404);
-  const body = await req.json().catch(() => ({}));
-  const start = Date.parse(String(body.start || '').trim()), end = Date.parse(String(body.end || '').trim());
-  if (!(end - start >= 6e4 && end - start <= 24 * 36e5 && end <= Date.now() + 36e5)) return fail('Those times do not make sense.');
-  await env.DB.batch([
-    env.DB.prepare('INSERT OR REPLACE INTO timings (user_id, started, ended) VALUES (?1, ?2, ?3)').bind(owner.user_id, start, end),
-    env.DB.prepare(`DELETE FROM timings WHERE user_id = ?1 AND started NOT IN
-      (SELECT started FROM timings WHERE user_id = ?1 ORDER BY started DESC LIMIT ?2)`).bind(owner.user_id, MAX_TIMINGS),
-  ]);
-  return json({ ok: true, minutes: Math.round((end - start) / 6e4) });
-}
-
 async function api(req, env, url) {
   const user = await currentUser(req, env);
   if (!user) return fail('Please sign in.', 401);
@@ -242,21 +224,6 @@ async function api(req, env, url) {
   if (route === 'POST lookup') return lookup(env, user, body);
 
   if (route === 'POST ticket') return ticket(env, user, body);
-
-  if (route === 'GET timing') {
-    const made = await env.DB.prepare('SELECT 1 AS yes FROM hooks WHERE user_id = ?1').bind(user.id).first();
-    const last = await env.DB.prepare('SELECT started AS start, ended AS end FROM timings WHERE user_id = ?1 ORDER BY started DESC LIMIT 1')
-      .bind(user.id).first();
-    return json({ linked: !!made, last: last || null });
-  }
-
-  // Making a new link switches off the old one. Only its hash is kept.
-  if (route === 'POST timing') {
-    const token = randomToken();
-    await env.DB.prepare('INSERT INTO hooks (user_id, token_hash) VALUES (?1, ?2) ON CONFLICT (user_id) DO UPDATE SET token_hash = ?2')
-      .bind(user.id, await hash(token)).run();
-    return json({ link: `${url.origin}/hook/${token}` });
-  }
 
   if (route === 'PUT visited') {
     const codes = [...new Set(Array.isArray(body.codes) ? body.codes : [])].filter(c => /^[A-Z]{2}$/.test(c)).slice(0, 300);
@@ -301,7 +268,7 @@ async function api(req, env, url) {
   }
 
   if (route === 'DELETE account') {
-    await env.DB.batch(['flights', 'sessions', 'lookups', 'passwords', 'visited', 'timings', 'hooks']
+    await env.DB.batch(['flights', 'sessions', 'lookups', 'passwords', 'visited']
       .map(t => env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?1`).bind(user.id))
       .concat(env.DB.prepare('DELETE FROM users WHERE id = ?1').bind(user.id)));
     return json({ ok: true }, 200, { 'set-cookie': cookie(url, 'fl_session', '', 0) });
@@ -326,7 +293,6 @@ export default {
         if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?1').bind(await hash(token)).run();
         return json({ ok: true }, 200, { 'set-cookie': cookie(url, 'fl_session', '', 0) });
       }
-      if (url.pathname.startsWith('/hook/') && req.method === 'POST') return await hook(req, env, url.pathname.slice(6));
       if (url.pathname.startsWith('/api/')) return await api(req, env, url);
       return env.ASSETS.fetch(req);
     } catch (e) {

@@ -2,7 +2,7 @@
   "name": "flightlog",
   "main": "src/worker.js",
   "compatibility_date": "2026-09-01",
-  "assets": { "directory": "public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/auth/*", "/hook/*"] },
+  "assets": { "directory": "public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/auth/*"] },
   "d1_databases": [
     { "binding": "DB", "database_name": "flightlog", "database_id": "c335eb61-49bf-469b-8adc-785303cb2834" }
   ]

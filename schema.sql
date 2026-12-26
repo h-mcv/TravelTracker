@@ -39,13 +39,3 @@ CREATE TABLE IF NOT EXISTS visited (
   user_id TEXT PRIMARY KEY,
   codes TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS hooks (
-  user_id TEXT PRIMARY KEY,
-  token_hash TEXT NOT NULL UNIQUE
-);
-CREATE TABLE IF NOT EXISTS timings (
-  user_id TEXT NOT NULL,
-  started INTEGER NOT NULL,
-  ended INTEGER NOT NULL,
-  PRIMARY KEY (user_id, started)
-);

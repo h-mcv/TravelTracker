@@ -232,24 +232,23 @@ canvas.globe { height: min(46vh, 380px); cursor: grab; }
 .route > div:not(.mid) { min-width: 0; max-width: 42%; }
 .route .mid { position: relative; }
 .route .mid::after { content: attr(data-icon); position: absolute; left: 50%; top: -13px; transform: translateX(-50%); background: var(--card); padding: 0 5px; }
-.actions { grid-template-columns: repeat(4, 1fr); }
 .also { text-align: center; font-size: 12px; color: var(--dim); margin-top: 6px; }
 
-/* ---- countries page ---- */
-.page header { display: flex; justify-content: space-between; align-items: center; padding: calc(env(safe-area-inset-top) + 12px) 16px 8px; }
-.page .body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 0 16px calc(env(safe-area-inset-bottom) + 30px); }
-canvas.world { height: 190px; flex: none; margin-bottom: 8px; }
-.stats.three { grid-template-columns: repeat(3, 1fr); }
-.bars-list > div { display: grid; grid-template-columns: 1fr auto; row-gap: 3px; margin-top: 10px; font-size: 14px; }
-.bars-list em, summary em, .country em { font-style: normal; color: var(--dim); font-size: 13px; }
+/* ---- travel and world pages ---- */
+.pages { background: rgba(11,16,32,.85); border: 1px solid var(--line); border-radius: 999px; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.pages button { flex: none; min-width: 72px; min-height: 34px; border-radius: 999px; font-weight: 600; }
+.pages button.on { background: var(--accent); color: var(--accent-ink); }
+.chips { display: flex; gap: 6px; overflow-x: auto; margin: 0 -14px; padding: 0 14px; scrollbar-width: none; }
+.chips button { flex: none; min-height: 38px; padding: 6px 14px; border-radius: 999px; background: var(--bg); color: var(--dim); font-size: 14px; }
+.chips button.on { background: var(--card); color: var(--text); font-weight: 600; }
+.meter { height: 8px; margin: 14px 2px; border-radius: 4px; background: var(--bg); overflow: hidden; }
+.meter u { display: block; height: 100%; min-width: 3px; background: var(--accent); }
+.bars-list > div { display: grid; grid-template-columns: 1fr auto; row-gap: 3px; margin-top: 12px; font-size: 15px; }
+.bars-list em { font-style: normal; color: var(--dim); font-size: 13px; }
 .bars-list i { grid-column: 1 / -1; height: 7px; border-radius: 4px; background: rgba(255,255,255,.14); overflow: hidden; }
 .bars-list u { display: block; height: 100%; background: var(--accent); }
-.page input[type=search] { margin-top: 12px; }
-details { margin-top: 8px; background: var(--card); border-radius: 14px; }
-summary { display: flex; justify-content: space-between; padding: 13px 14px; font-weight: 700; list-style: none; }
-.country { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; padding: 10px 14px; border-top: 1px solid var(--line); min-height: 46px; }
-.country .grow { flex: 1; }
-.country.picked { background: rgba(255,181,71,.14); }
+.row .dim { color: var(--dim); font-size: 13px; }
+.row:disabled { color: var(--text); }
 
 /* ---- transport wrapped ---- */
 .modes { margin-top: 10px; }
@@ -258,8 +257,3 @@ summary { display: flex; justify-content: space-between; padding: 13px 14px; fon
 .modes u { display: block; height: 100%; border-radius: 8px; background: var(--accent); transform-origin: left; animation: stretch .7s cubic-bezier(.2, 1.2, .3, 1) both; }
 .modes b { font-size: 18px; min-width: 28px; text-align: right; }
 @keyframes stretch { from { transform: scaleX(0); } }
-
-h3 { font-size: 16px; margin-top: 20px; }
-.steps { padding-left: 20px; margin-top: 6px; font-size: 14px; }
-.steps li { margin-top: 8px; }
-.secret { margin-top: 12px; padding: 10px; background: var(--bg); border-radius: 10px; font-size: 13px; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }

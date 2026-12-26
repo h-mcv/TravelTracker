@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { distanceKm, stats, connectFlights, removeFlight, checkConnection, shiftPeriod, toJourneys, withYear, applyTimings } from '../public/js/logic.js';
+import { distanceKm, stats, connectFlights, removeFlight, checkConnection, shiftPeriod, toJourneys, withYear } from '../public/js/logic.js';
 import { CONTINENTS, TOTAL, worldStats } from '../public/js/continents.js';
 
 const P = {
@@ -101,17 +101,4 @@ test('there are 195 countries, each on one continent', () => {
   assert.equal(new Set(CONTINENTS.flatMap(c => c.countries)).size, 195);
   assert.equal(worldStats(['IE', 'US', 'HK']).seen, 3);
   assert.equal(worldStats(['IE', 'US', 'HK']).countries, 2);
-});
-
-test('an airplane mode recording is used for the flight it fits, once', () => {
-  const at = t => Date.parse(t);
-  const f = (id, depUtc) => ({ ...flight(id, 'DUB', 'LHR', depUtc.slice(0, 10)), depUtc, min: 80 });
-  const flights = [f('a', '2026-03-01T06:00:00Z'), f('b', '2026-03-01T18:00:00Z'), drive];
-  const [a, b, c] = applyTimings(flights, [{ start: at('2026-03-01T05:45:00Z'), end: at('2026-03-01T07:50:00Z') },
-    { start: at('2026-03-05T06:00:00Z'), end: at('2026-03-05T07:30:00Z') }]);
-  assert.equal(a.min, 125);
-  assert.equal(a.scheduledMin, 80);
-  assert.equal(b.min, 80);
-  assert.equal(c.measured, undefined);
-  assert.equal(applyTimings(flights, [{ start: at('2026-03-01T05:55:00Z'), end: at('2026-03-01T06:05:00Z') }])[0].min, 80);
 });

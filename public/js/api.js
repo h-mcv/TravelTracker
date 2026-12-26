@@ -27,8 +27,6 @@ export const remote = {
   signIn: (email, password) => call('POST', '/auth/password', { email, password }),
   ticket: (data, type) => call('POST', '/api/ticket', { data, type }),
   visited: codes => call('PUT', '/api/visited', { codes }),
-  timing: () => call('GET', '/api/timing'),
-  timingLink: () => call('POST', '/api/timing'),
   logout: () => call('POST', '/auth/logout'),
   deleteAccount: () => call('DELETE', '/api/account'),
 };

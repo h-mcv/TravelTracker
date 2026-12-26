@@ -65,8 +65,7 @@ export function boardingPass(f, miles) {
     el('div', { class: 'facts' },
       fact('Date', longDate(f.date)), fact(flight ? 'Flight' : 'Service', f.number),
       fact(flight ? 'Airline' : 'Operator', f.airline), fact('Aircraft', f.aircraft),
-      fact(flight ? 'Distance' : 'Distance (estimate)', distance(f.km, miles)), fact(f.measured ? 'Time on board (measured)' : f.minEstimated ? 'Time (estimate)' : 'Time', duration(f.min)),
-      f.measured ? fact('Usual time', duration(f.scheduledMin)) : null,
+      fact(flight ? 'Distance' : 'Distance (estimate)', distance(f.km, miles)), fact(f.minEstimated ? 'Time (estimate)' : 'Time', duration(f.min)),
       fact('From', `${flag(f.from.cc)} ${countryName(f.from.cc)}`), fact('To', `${flag(f.to.cc)} ${countryName(f.to.cc)}`)));
 }
 
@@ -142,59 +141,10 @@ export function settings(app) {
     if (a) save({ home: { iata: a.iata, name: a.name, city: a.city, cc: a.cc, lat: a.lat, lon: a.lon } });
   });
   sheet.show(picker, check('Show distances in miles', 'miles'), check('Count layover countries as visited', 'countLayovers'), error,
-    app.api.demo ? null : el('button', { class: 'btn alt', onclick: () => timingSheet(app) }, '⏱ Measure my time on board'),
     el('p', { class: 'note' }, app.api.demo ? 'Demo mode: nothing is saved.' : `Signed in as ${user.email}`),
     el('button', { class: 'btn alt', onclick: () => app.signOut() }, app.api.demo ? 'Leave the demo' : 'Sign out'),
     app.api.demo ? null : el('button', { class: 'btn danger', onclick: () => {
       if (window.confirm('Delete your account and every saved trip? This cannot be undone.')) app.deleteAccount().catch(e => { error.textContent = e.message; });
     } }, 'Delete my account and data'),
     credit());
-}
-
-// ---------------------------------------------------------------- timing with an iPhone shortcut
-
-const steps = (title, ...items) => [el('h3', {}, title), el('ol', { class: 'steps' }, items.map(i => el('li', {}, i)))];
-
-async function timingSheet(app) {
-  const sheet = openSheet('Time on board');
-  const error = el('p', { class: 'error' });
-  const link = el('div');
-  const status = el('p', { class: 'note' }, 'Checking…');
-  const make = el('button', { class: 'btn', onclick: () => busy(make, error, async () => {
-    const { link: address } = await app.api.timingLink();
-    const copy = el('button', { class: 'btn alt', onclick: () => navigator.clipboard.writeText(address)
-      .then(() => { copy.textContent = 'Copied'; }, () => { error.textContent = 'Press and hold the link to copy it.'; }) }, 'Copy link');
-    link.replaceChildren(el('p', { class: 'secret' }, address), copy,
-      el('p', { class: 'note' }, 'This is shown once. Keep it private: anyone with it can add times to your log.'));
-  }) }, 'Make my private link');
-
-  const check = async () => {
-    try {
-      const { linked, last } = await app.api.timing();
-      if (linked) make.textContent = 'Make a new link (turns off the old one)';
-      status.textContent = last
-        ? `Last received: ${Math.round((last.end - last.start) / 60000)} min, ending ${new Date(last.end).toLocaleString('en-IE')}.`
-        : 'Nothing received yet.';
-    } catch (e) { status.textContent = e.message; }
-  };
-
-  sheet.show(
-    el('p', { class: 'note' }, 'Turn Airplane Mode on when you sit down and off when you land, as usual. Two iPhone automations note the times, and matching flights use them. Set them up once.'),
-    make, link, error,
-    ...steps('1. When Airplane Mode turns on',
-      'Open Shortcuts, then Automation, then +. Choose Airplane Mode, "Is Turned On" and "Run Immediately".',
-      'Choose "New Blank Automation" and add "Current Date".',
-      'Add "Format Date": Date Format "ISO 8601", with time included.',
-      'Add "Save File". Turn off "Ask Where To Save", set the path to flight-start.txt and turn on "Overwrite If File Exists".'),
-    ...steps('2. When Airplane Mode turns off',
-      'Make another automation: Airplane Mode, "Is Turned Off", "Run Immediately".',
-      'Add "Get File" from the Shortcuts folder, path flight-start.txt, with the file picker off.',
-      'Add "Current Date", then "Format Date" set to ISO 8601 with time.',
-      'Add "Wait" for 30 seconds, so the phone can reconnect.',
-      'Add "Get Contents of URL" and paste your link. Set Method to POST and Request Body to JSON.',
-      'Add two Text fields: "start" set to the File, and "end" set to the Formatted Date.'),
-    el('h3', {}, 'Test it'),
-    el('p', { class: 'note' }, 'Turn Airplane Mode on, wait two minutes, turn it off, wait a minute, then tap Check.'),
-    el('button', { class: 'btn alt', onclick: check }, 'Check'), status);
-  check();
 }

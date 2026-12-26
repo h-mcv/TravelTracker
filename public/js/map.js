@@ -1,7 +1,7 @@
 import { isFlight, label } from './logic.js';
 import { geoPath, geoNaturalEarth1, geoOrthographic, geoInterpolate, geoGraticule10, feature, mesh } from '../vendor/geo.js';
 
-const C = { sea: '#0d1428', land: '#1d2744', border: '#35436d', visited: '#3d5a9a', grid: 'rgba(255,255,255,.05)',
+const C = { sea: '#0d1428', land: '#1d2744', border: '#35436d', visited: '#3d5a9a', been: '#e8993a', grid: 'rgba(255,255,255,.05)',
   route: '#ffb547', future: 'rgba(255,181,71,.55)', dot: '#fff', home: '#5ee0c0' };
 
 let worldPromise;
@@ -73,7 +73,13 @@ export class Atlas {
     this.observer.observe(canvas);
   }
 
-  set(data) { this.data = data; this.reset(); }
+  /** Redraws in place when `view` is unchanged, so ticking a country does not undo the user's zoom. */
+  set(data) {
+    const same = data.view && data.view === this.data.view && this.ctx;
+    this.data = data;
+    if (!same) return this.reset();
+    this.paths = null; this.draw();
+  }
   toggle() { this.mode = this.mode === 'flat' ? 'globe' : 'flat'; this.reset(); }
 
   airports() {
@@ -88,9 +94,11 @@ export class Atlas {
     this.paths = null;
     const points = this.airports();
     if (!points.length && this.data.home) points.push(this.data.home);
-    const focus = points.length ? points : [{ lat: 50, lon: 5 }];
+    const world = !!this.data.view; // the countries map: the whole world, or one continent
+    const focus = world ? this.data.focus : points.length ? points : [{ lat: 50, lon: 5 }];
     if (this.mode === 'globe') {
-      const at = this.data.home || focus[0];
+      const at = world && focus.length ? { lat: (focus[0].lat + focus[1].lat) / 2, lon: (focus[0].lon + focus[1].lon) / 2 }
+        : this.data.home || focus[0] || { lat: 30, lon: 0 };
       this.rotate = [-at.lon, -Math.max(-50, Math.min(50, at.lat)) + 8];
       this.k = 1;
     } else {
@@ -101,12 +109,37 @@ export class Atlas {
       this.k = Math.max(1, Math.min(60, (this.w - 80) / (spanX || 1), (this.h - 130) / (spanY || 1)));
       this.tx = this.w / 2 - this.k * (Math.max(...xs) + Math.min(...xs)) / 2;
       this.ty = this.h / 2 - this.k * (Math.max(...ys) + Math.min(...ys)) / 2;
+      if (world && !focus.length) {
+        this.k = 1.08;
+        this.tx = this.w / 2 * (1 - this.k); this.ty = this.h / 2 * (1 - this.k) + 14;
+      }
     }
     this.draw();
   }
 
-  down(e) { this.canvas.setPointerCapture(e.pointerId); this.pointers.set(e.pointerId, [e.offsetX, e.offsetY]); }
-  up(e) { this.pointers.delete(e.pointerId); this.draw(); }
+  down(e) {
+    this.canvas.setPointerCapture(e.pointerId); this.pointers.set(e.pointerId, [e.offsetX, e.offsetY]);
+    this.tap = this.pointers.size === 1 ? [e.offsetX, e.offsetY] : null;
+  }
+  up(e) {
+    this.pointers.delete(e.pointerId); this.draw();
+    if (e.type === 'pointerup' && this.tap && Math.hypot(e.offsetX - this.tap[0], e.offsetY - this.tap[1]) < 6) this.tapped(e.offsetX, e.offsetY);
+    this.tap = null;
+  }
+
+  /** Tells the page which country was touched. */
+  tapped(x, y) {
+    if (!this.data.onCountry) return;
+    const flat = this.mode === 'flat';
+    const projection = flat ? this.base : geoOrthographic().rotate(this.rotate).scale(this.radius()).translate([this.w / 2, this.h / 2]).clipAngle(90);
+    const path = geoPath(projection);
+    const at = flat ? [(x - this.tx) / this.k, (y - this.ty) / this.k] : [x, y];
+    this.ctx.save(); this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const hit = this.world.shapes.find(f => this.ctx.isPointInPath(new Path2D(path(f) || ''), ...at));
+    this.ctx.restore();
+    const code = hit && Object.keys(this.world.iso).find(c => this.world.iso[c] === hit.id);
+    if (code) this.data.onCountry(code);
+  }
   move(e) {
     const last = this.pointers.get(e.pointerId);
     if (!last) return;
@@ -169,7 +202,7 @@ export class Atlas {
     ctx.translate(this.tx, this.ty); ctx.scale(k, k);
     ctx.strokeStyle = C.grid; ctx.lineWidth = .6 / k; ctx.stroke(paths.grid);
     ctx.fillStyle = C.land; ctx.fill(paths.land);
-    ctx.fillStyle = C.visited; ctx.fill(paths.visited);
+    ctx.fillStyle = this.data.view ? C.been : C.visited; ctx.fill(paths.visited);
     ctx.strokeStyle = C.border; ctx.lineWidth = .6 / k; ctx.stroke(paths.borders);
     ctx.lineCap = 'round';
     ctx.strokeStyle = C.route; ctx.lineWidth = 1.6 / k;
@@ -188,7 +221,7 @@ export class Atlas {
   renderGlobe() {
     const { ctx, w, h } = this;
     const projection = geoOrthographic().rotate(this.rotate).scale(this.radius()).translate([w / 2, h / 2]).clipAngle(90);
-    drawGlobe(ctx, projection, this.world, this.data.countries);
+    drawGlobe(ctx, projection, this.world, this.data.countries, this.data.view ? C.been : C.visited);
     const path = geoPath(projection, ctx);
     ctx.lineWidth = 1.8; ctx.lineCap = 'round';
     for (const [legs, colour, dash] of [[this.data.legs, C.route, []], [this.data.future, C.future, [5, 4]]]) {
@@ -231,12 +264,12 @@ export function isVisible(projection, p) {
   return Math.sin(lat0) * Math.sin(lat) + Math.cos(lat0) * Math.cos(lat) * Math.cos(lon - lon0) > 0;
 }
 
-export function drawGlobe(ctx, projection, world, countries) {
+export function drawGlobe(ctx, projection, world, countries, colour = C.visited) {
   const path = geoPath(projection, ctx);
   ctx.beginPath(); path({ type: 'Sphere' }); ctx.fillStyle = '#111a33'; ctx.fill();
   ctx.strokeStyle = '#3a4a7a'; ctx.lineWidth = 1; ctx.stroke();
   ctx.beginPath(); path({ type: 'FeatureCollection', features: world.shapes }); ctx.fillStyle = C.land; ctx.fill();
-  ctx.beginPath(); path(visitedShapes(world, countries)); ctx.fillStyle = C.visited; ctx.fill();
+  ctx.beginPath(); path(visitedShapes(world, countries)); ctx.fillStyle = colour; ctx.fill();
   ctx.beginPath(); path(world.borders); ctx.strokeStyle = C.border; ctx.lineWidth = .6; ctx.stroke();
 }
 

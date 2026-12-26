@@ -4,7 +4,7 @@ import { stats, shiftPeriod, periodLabel, isFlight, MODES } from './logic.js';
 import { Atlas, loadWorld } from './map.js';
 import { flightList, settings } from './sheets.js';
 import { addFlight } from './add.js';
-import { openCountries } from './countries.js';
+import { worldView } from './countries.js';
 import { openReplay } from './replay.js';
 import { openWrapped } from './wrapped.js';
 
@@ -20,7 +20,7 @@ const store = {
   remove: key => { try { localStorage.removeItem(key); } catch { /* private mode */ } },
 };
 
-const state = { user: null, flights: [], period: { type: 'year', key: today.slice(0, 4) } };
+const state = { view: 'travel', user: null, flights: [], period: { type: 'year', key: today.slice(0, 4) } };
 let atlas, ui;
 
 const outbox = () => {
@@ -74,10 +74,17 @@ const app = {
     }
     apply(await app.api.deleteFlight(id));
   },
+  // Shown at once, and put back if it cannot be saved.
   async saveVisited(codes) {
-    await app.api.visited(codes);
+    const before = state.user.visited;
     state.user = { ...state.user, visited: codes };
     changed();
+    try { await app.api.visited(codes); }
+    catch (e) {
+      state.user = { ...state.user, visited: before };
+      changed();
+      window.alert(`Not saved: ${e.message}`);
+    }
   },
   async connect(ids) { apply(await app.api.connect(ids)); },
   async disconnect(id) { apply(await app.api.disconnect(id)); },
@@ -118,9 +125,15 @@ function build() {
   const canvas = el('canvas', { 'aria-label': 'Map of your flights' });
   const globe = el('button', { class: 'chip', onclick: () => { atlas.toggle(); globe.textContent = atlas.mode === 'flat' ? 'Globe' : 'Flat map'; } }, 'Globe');
   const panel = el('div', { class: 'panel' });
+  const pages = el('div', { class: 'seg pages' }, [['travel', 'Travel'], ['world', 'World']].map(([view, name]) =>
+    el('button', { class: state.view === view ? 'on' : '', onclick: e => {
+      state.view = view;
+      for (const b of pages.children) b.classList.toggle('on', b === e.currentTarget);
+      refresh();
+    } }, name)));
   root.replaceChildren(
     el('div', { class: 'map' }, canvas, el('div', { class: 'topbar' },
-      el('div', { class: 'brand' }, inDemo ? 'Flightlog · demo' : 'Flightlog'),
+      pages,
       el('div', { class: 'tools' }, globe, el('button', { class: 'chip', onclick: () => settings(app) }, 'Settings')))),
     panel);
   ui = { panel, canvas };
@@ -144,6 +157,12 @@ function showWrapped(period) {
 function refresh() {
   if (!ui) return;
   const { period, user } = state;
+  if (state.view === 'world') {
+    const world = worldView(app, today, refresh);
+    ui.panel.replaceChildren(...world.panel);
+    atlas?.set(world.map);
+    return;
+  }
   const s = statsFor(period);
   const upcoming = state.flights.filter(f => f.date > today && f.date.startsWith(period.key));
   const tab = (type, label) => el('button', { class: period.type === type ? 'on' : '', onclick: () => {
@@ -177,8 +196,7 @@ function refresh() {
     el('div', { class: 'actions' },
       action('Trips', () => flightList(app, [...s.journeys, ...stats(upcoming, period, { today: '9999-12-31' }).journeys], periodLabel(period)), !state.flights.length),
       action('Replay', () => openReplay(app, s, periodLabel(period)), !s.trips),
-      action('Wrapped', () => showWrapped(period), !s.trips || period.type === 'all'),
-      action('Countries', () => openCountries(app, today))),
+      action('Wrapped', () => showWrapped(period), !s.trips || period.type === 'all')),
     el('button', { class: 'plus', 'aria-label': 'Add a trip', onclick: () => addFlight(app) }, '+'),
   ].filter(Boolean));
 
@@ -256,16 +274,6 @@ async function start() {
   }
 }
 
-/** Picks up anything that changed while the app was in the background, such as a measured time. */
-async function refreshData() {
-  if (inDemo || !state.user) return;
-  await sync();
-  try {
-    const data = await app.api.me();
-    state.user = data.user; state.flights = [...data.flights, ...outbox()];
-    changed();
-  } catch { /* offline: keep what is on screen */ }
-}
-window.addEventListener('online', refreshData);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshData(); });
+window.addEventListener('online', sync);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 start();

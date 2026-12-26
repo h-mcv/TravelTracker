@@ -1,9 +1,17 @@
-// The countries page: where you have been, from your trips and from before you started logging.
+// The World page: where you have been, from your trips and from before you started logging.
 import { el, flag, countryName, plural } from './dom.js';
 import { CONTINENTS, TOTAL, worldStats } from './continents.js';
 import { countryCodes, toJourneys } from './logic.js';
-import { loadWorld, setup, geoPath, geoNaturalEarth1 } from './map.js';
+import { openSheet } from './sheets.js';
 import { play, flagSlide, globeSlide, counter } from './wrapped.js';
+
+// Two opposite corners of each continent, for the map to zoom to.
+const BOUNDS = {
+  Africa: [-18, 37, 51, -35], Asia: [30, 55, 145, -10], Europe: [-24, 68, 40, 35], 'North America': [-135, 68, -58, 8],
+  'South America': [-82, 12, -35, -55], Oceania: [112, -2, 179, -46], Antarctica: [-90, -62, 90, -88],
+};
+const byName = (a, b) => countryName(a).localeCompare(countryName(b));
+let chosen = ''; // the continent being looked at, or '' for the whole world
 
 function countrySlides(codes, fromTrips, year) {
   const w = worldStats(codes);
@@ -29,86 +37,87 @@ const continentBars = w => el('div', { class: 'bars-list' }, w.continents.map(c 
   el('span', {}, c.name), el('em', {}, c.of ? `${c.been}/${c.of}` : c.visited ? 'Visited' : 'Not yet'),
   el('i', {}, el('u', { style: `width:${c.of ? c.been / c.of * 100 : c.visited ? 100 : 0}%` })))));
 
-export function openCountries(app, today) {
-  const countLayovers = app.user().countLayovers;
+/** Countries from trips, plus the ones ticked by hand. */
+function visited(app, today) {
   const flown = toJourneys(app.flights().filter(f => f.date <= today));
+  const countLayovers = app.user().countLayovers;
   const travelled = countryCodes(flown, countLayovers);
-  const year = today.slice(0, 4);
-  const thisYear = countryCodes(flown.filter(j => j.date.startsWith(year)), countLayovers).size;
   const mine = new Set(app.user().visited || []);
-  const all = () => [...new Set([...travelled, ...mine])].sort((a, b) => countryName(a).localeCompare(countryName(b)));
+  const year = today.slice(0, 4);
+  return { travelled, mine, year, codes: [...new Set([...travelled, ...mine])].sort(byName),
+    thisYear: countryCodes(flown.filter(j => j.date.startsWith(year)), countLayovers).size };
+}
 
-  const canvas = el('canvas', { class: 'world', 'aria-label': 'Map of countries you have visited' });
-  const summary = el('div');
-  const error = el('p', { class: 'error' });
+const toggle = (app, code) => {
+  const mine = new Set(app.user().visited || []);
+  mine.has(code) ? mine.delete(code) : mine.add(code);
+  return app.saveVisited([...mine]);
+};
+
+function countrySheet(app, today, code) {
+  const { travelled, mine } = visited(app, today);
+  const sheet = openSheet(`${flag(code)} ${countryName(code)}`);
+  const been = travelled.has(code) || mine.has(code);
+  sheet.show(el('p', { class: 'note' }, travelled.has(code) ? 'Counted from your trips.' : been ? 'You added this one.' : 'Not on your map yet.'),
+    travelled.has(code) ? null : el('button', { class: been ? 'btn alt' : 'btn', onclick: () => { toggle(app, code); sheet.close(); } },
+      been ? 'Remove it' : 'I have been here'));
+}
+
+/** Every country with a tick box, searchable. */
+function listSheet(app, today, title, adding) {
+  const sheet = openSheet(title);
   const search = el('input', { type: 'search', placeholder: 'Find a country', autocomplete: 'off' });
   const list = el('div');
-  let world, saving;
-
-  const paint = () => {
-    if (!world || !canvas.clientWidth) return;
-    const { ctx, w, h } = setup(canvas);
-    const path = geoPath(geoNaturalEarth1().fitExtent([[0, 0], [w, h]], { type: 'Sphere' }), ctx);
-    const ids = new Set(all().map(c => world.iso[c]));
-    for (const f of world.shapes) {
-      ctx.beginPath(); path(f); ctx.fillStyle = ids.has(f.id) ? '#ffb547' : '#2a3558'; ctx.fill();
-    }
-    ctx.beginPath(); path(world.borders); ctx.strokeStyle = '#0b1020'; ctx.lineWidth = .4; ctx.stroke();
-  };
-
-  const stats = () => {
-    const w = worldStats(all());
-    const stat = (value, name) => el('div', { class: 'stat' }, el('b', {}, value), el('span', {}, name));
-    summary.replaceChildren(el('div', { class: 'stats three' }, stat(String(w.countries), 'countries'),
-      stat(`${w.percent}%`, 'of the world'), stat(`${w.seen}/7`, 'continents')), continentBars(w));
-    paint();
-  };
-
-  const toggle = code => {
-    mine.has(code) ? mine.delete(code) : mine.add(code);
-    stats(); draw();
-    clearTimeout(saving);
-    saving = setTimeout(save, 600);
-  };
-  const save = () => {
-    saving = null;
-    app.saveVisited([...mine]).then(() => { error.textContent = ''; }, e => { error.textContent = `Not saved: ${e.message}`; });
-  };
-
   const draw = () => {
+    const { travelled, mine } = visited(app, today);
+    const has = c => travelled.has(c) || mine.has(c);
     const q = search.value.trim().toLowerCase();
-    list.replaceChildren(...CONTINENTS.map(c => {
-      const codes = [...c.countries, ...c.territories].filter(x => countryName(x).toLowerCase().includes(q))
-        .sort((a, b) => countryName(a).localeCompare(countryName(b)));
-      if (!codes.length) return null;
-      const been = codes.filter(x => mine.has(x) || travelled.has(x)).length;
-      const group = el('details', { open: !!q }, el('summary', {}, c.name, el('em', {}, plural(been, 'visited', 'visited'))),
-        codes.map(code => el('button', { class: `country${mine.has(code) || travelled.has(code) ? ' picked' : ''}`,
-          'aria-pressed': String(mine.has(code) || travelled.has(code)), disabled: travelled.has(code), onclick: () => toggle(code) },
-        el('span', {}, flag(code)), el('span', { class: 'grow' }, countryName(code)),
-        el('em', {}, travelled.has(code) ? 'From your trips' : mine.has(code) ? '✓' : '+'))));
-      group.dataset.name = c.name;
-      return group;
-    }).filter(Boolean));
+    const rows = CONTINENTS.filter(c => !chosen || c.name === chosen).flatMap(c => {
+      const codes = [...c.countries, ...c.territories].filter(x => countryName(x).toLowerCase().includes(q) && (adding || q || has(x))).sort(byName);
+      return codes.length ? [el('h3', {}, c.name), ...codes.map(code => el('button', { class: `row${has(code) ? ' picked' : ''}`,
+        'aria-pressed': String(has(code)), disabled: travelled.has(code), onclick: () => { toggle(app, code); draw(); } },
+      el('span', {}, flag(code)), el('div', { class: 'grow' }, el('b', {}, countryName(code))),
+      el('span', { class: 'dim' }, travelled.has(code) ? 'From trips' : mine.has(code) ? '✓' : '+')))] : [];
+    });
+    list.replaceChildren(...rows);
+    if (!rows.length) list.append(el('p', { class: 'note' }, q ? 'No country by that name.' : 'Nothing here yet. Tap + to add one.'));
   };
-  // Keep opened continents open when the list is redrawn.
-  const redraw = draw;
-  list.addEventListener('click', e => {
-    const name = e.target.closest('details')?.dataset.name;
-    if (name && e.target.closest('button')) queueMicrotask(() => { const d = list.querySelector(`[data-name="${name}"]`); if (d) d.open = true; });
-  });
-  search.addEventListener('input', redraw);
+  search.addEventListener('input', draw);
+  sheet.show(search, list);
+  draw();
+}
 
-  const close = () => { if (saving) { clearTimeout(saving); save(); } overlay.remove(); };
-  const overlay = el('div', { class: 'overlay page' },
-    el('header', {}, el('h2', {}, 'Countries'), el('button', { class: 'x', 'aria-label': 'Close', onclick: close }, '×')),
-    el('div', { class: 'body' }, canvas, summary,
-      el('button', { class: 'btn', onclick: () => {
-        const codes = all();
-        if (codes.length) play(countrySlides(codes, thisYear, year)); else error.textContent = 'Add a country or a trip first.';
-      } }, 'Countries wrapped'),
-      error, el('p', { class: 'note' }, 'Been somewhere before you started logging? Open a continent and tap it.'), search, list));
-  document.body.append(overlay);
-  stats(); draw();
-  loadWorld().then(loaded => { world = loaded; paint(); });
+/** What the map and the bottom panel show on the World page. */
+export function worldView(app, today, redraw) {
+  const { codes, travelled, year, thisYear } = visited(app, today);
+  const w = worldStats(codes);
+  const continent = w.continents.find(c => c.name === chosen);
+  const stat = (value, name) => el('div', { class: 'stat' }, el('b', {}, value), el('span', {}, name));
+  const chips = el('div', { class: 'chips' }, ['', ...CONTINENTS.map(c => c.name)].map(name => el('button', {
+    class: name === chosen ? 'on' : '', onclick: () => { chosen = name; redraw(); } }, name || 'World')));
+  const done = continent ? (continent.of ? continent.been / continent.of : Number(continent.visited)) : w.countries / TOTAL;
+  const action = (name, onclick, off) => el('button', { onclick, disabled: off }, name);
+  const [a, b, c, d] = BOUNDS[chosen] || [];
+
+  // Keep the chosen chip on screen after the panel is rebuilt.
+  requestAnimationFrame(() => { const on = chips.querySelector('.on'); if (on) chips.scrollLeft = on.offsetLeft - chips.clientWidth / 2 + on.clientWidth / 2; });
+
+  return {
+    map: { view: `world ${chosen}`, legs: [], future: [], home: null, countries: codes,
+      focus: chosen ? [{ lon: a, lat: b }, { lon: c, lat: d }] : [],
+      onCountry: code => countrySheet(app, today, code) },
+    panel: [
+      chips,
+      el('div', { class: 'meter', role: 'img', 'aria-label': `${Math.round(done * 100)}% visited` }, el('u', { style: `width:${done * 100}%` })),
+      continent ? el('div', { class: 'stats' }, stat(String(continent.been), continent.been === 1 ? 'country' : 'countries'),
+        stat(String(continent.of), 'in total'), stat(`${Math.round(done * 100)}%`, 'seen'), stat(String(continent.of - continent.been), 'to go'))
+        : el('div', { class: 'stats' }, stat(String(w.countries), w.countries === 1 ? 'country' : 'countries'),
+          stat(`${w.percent}%`, 'of the world'), stat(`${w.seen}/7`, 'continents'), stat(String(thisYear), `in ${year}`)),
+      el('div', { class: 'actions' },
+        action('Countries', () => listSheet(app, today, chosen || 'Your countries')),
+        action('Continents', () => openSheet('Continents').show(continentBars(w))),
+        action('Wrapped', () => play(countrySlides(codes, thisYear, year)), !codes.length)),
+      el('button', { class: 'plus', 'aria-label': 'Add a country', onclick: () => listSheet(app, today, 'Add countries', true) }, '+'),
+    ],
+  };
 }
