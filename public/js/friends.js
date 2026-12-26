@@ -4,7 +4,7 @@ import { openSheet, busy } from './sheets.js';
 import { newTag } from './people.js';
 
 const METRICS = [['countries', 'Countries'], ['flights', 'Flights'], ['km', 'Distance'], ['hours', 'Hours'], ['trips', 'All trips']];
-let metric = 'countries', span = 'year';
+let metric = 'countries', span = 'all';
 let data = null; // the last answer, so the page shows at once when you come back to it
 
 const amount = (app, value) => (metric === 'km' ? distance(value, app.user().miles) : number(value));
@@ -80,7 +80,9 @@ export async function showFriends(app, page, reload = true) {
     const theirs = el('input', { type: 'text', placeholder: 'Friend code', autocapitalize: 'characters', autocomplete: 'off', autocorrect: 'off', maxlength: '12' });
     const send = el('button', { type: 'submit' }, 'Add');
 
-    const rank = [{ ...me, name: 'You', you: true }, ...friends].sort((a, b) => b.stats[span][metric] - a.stats[span][metric]);
+    const rank = [{ ...me, name: 'You', you: true }, ...friends]
+      // Countries visited settles a tie on any other measure; flights settle a tie on countries.
+      .sort((a, b) => [metric, 'countries', 'flights'].reduce((d, k) => d || b.stats[span][k] - a.stats[span][k], 0));
     const top = Math.max(1, rank[0].stats[span][metric]);
     const seg = (options, current, pick) => el('div', { class: 'seg' }, options.map(([key, text]) =>
       el('button', { class: key === current ? 'on' : '', onclick: () => { pick(key); draw(); } }, text)));
@@ -94,7 +96,7 @@ export async function showFriends(app, page, reload = true) {
         return el('div', { class: 'row' }, el('div', { class: 'grow' }, el('b', {}, f.name), el('small', {}, 'wants to be friends')), yes, no);
       }),
       el('h3', {}, 'Leaderboard'),
-      seg([['year', 'This year'], ['all', 'All time']], span, key => { span = key; }),
+      seg([['all', 'All time'], ['year', 'This year']], span, key => { span = key; }),
       el('div', { class: 'chips' }, METRICS.map(([key, text]) => el('button', { class: key === metric ? 'on' : '', onclick: () => { metric = key; draw(); } }, text))),
       ...rank.map((r, i) => el('button', { class: `row rank${r.you ? ' picked' : ''}`, onclick: () => { if (!r.you) friendSheet(app, r, refresh); } },
         el('span', { class: 'place' }, ['🥇', '🥈', '🥉'][i] || String(i + 1)),
