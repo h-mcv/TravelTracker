@@ -256,6 +256,16 @@ async function start() {
   }
 }
 
-window.addEventListener('online', sync);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+/** Picks up anything that changed while the app was in the background, such as a measured time. */
+async function refreshData() {
+  if (inDemo || !state.user) return;
+  await sync();
+  try {
+    const data = await app.api.me();
+    state.user = data.user; state.flights = [...data.flights, ...outbox()];
+    changed();
+  } catch { /* offline: keep what is on screen */ }
+}
+window.addEventListener('online', refreshData);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshData(); });
 start();

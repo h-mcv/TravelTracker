@@ -258,3 +258,8 @@ summary { display: flex; justify-content: space-between; padding: 13px 14px; fon
 .modes u { display: block; height: 100%; border-radius: 8px; background: var(--accent); transform-origin: left; animation: stretch .7s cubic-bezier(.2, 1.2, .3, 1) both; }
 .modes b { font-size: 18px; min-width: 28px; text-align: right; }
 @keyframes stretch { from { transform: scaleX(0); } }
+
+h3 { font-size: 16px; margin-top: 20px; }
+.steps { padding-left: 20px; margin-top: 6px; font-size: 14px; }
+.steps li { margin-top: 8px; }
+.secret { margin-top: 12px; padding: 10px; background: var(--bg); border-radius: 10px; font-size: 13px; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }

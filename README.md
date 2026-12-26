@@ -36,6 +36,8 @@ After changing any code, run `npm run deploy`.
   `npx wrangler secret put GEMINI_API_KEY`. Each person is capped at 20 tickets a day. Google's free
   tier may use what is sent to improve its products, and tickets show names and booking codes.
 - **Other transport:** distances and times for drives, buses, trains and ferries are estimates.
+- **Time on board:** Settings has steps for two iPhone automations that record when Airplane Mode
+  goes on and off. Matching flights use that time.
 - **Offline:** the app and your trips are kept on the phone. Trips typed in offline sync later.
 - **Set the allowed emails** during setup, or anyone who finds the address can use your allowance.
 - **Free plan terms:** non-commercial use, with a visible credit to AeroDataBox (already in the app).

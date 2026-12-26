@@ -193,3 +193,19 @@ test('drives and visited countries are saved, and tickets are read without stori
   assert.equal(asked.headers['x-goog-api-key'], 'k');
   delete env.GEMINI_API_KEY;
 });
+
+test('the shortcut link records times, and a new link switches off the old one', async () => {
+  const cookie = session(await password('/auth/signup', 'timing@example.com', 'long enough'));
+  const make = async () => new URL((await (await send('/api/timing', { method: 'POST', cookie })).json()).link).pathname;
+  const first = await make();
+  const post = (path, start, end) => send(path, { method: 'POST', origin: '', body: { start, end } });
+  await send('/api/flights', { method: 'POST', cookie, body: { flight: { date: '2026-03-05',
+    depUtc: '2026-03-05T06:00:00Z', arrUtc: '2026-03-05T07:20:00Z',
+    from: { iata: 'DUB', lat: 53.4, lon: -6.3 }, to: { iata: 'LHR', lat: 51.5, lon: -0.4 } } } });
+  assert.equal((await post(first, '2026-03-05T05:50:00+00:00', '2026-03-05T07:40:00+00:00')).status, 200);
+  assert.equal((await (await send('/api/me', { cookie })).json()).flights[0].min, 110);
+  assert.equal((await post(first, 'yesterday', 'today')).status, 400);
+  const second = await make();
+  assert.equal((await post(first, '2026-03-06T05:50:00Z', '2026-03-06T07:40:00Z')).status, 404);
+  assert.equal((await post(second, '2026-03-06T05:50:00Z', '2026-03-06T07:40:00Z')).status, 200);
+});

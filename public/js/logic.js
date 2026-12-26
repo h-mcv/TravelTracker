@@ -144,6 +144,41 @@ export function connectionCandidates(flights, flight) {
   });
 }
 
+/**
+ * Matches airplane mode recordings to flights, and uses the measured time for each match.
+ * Each recording is {start, end} in milliseconds, and is used for one flight at most.
+ */
+export function applyTimings(flights, timings) {
+  const HOUR = 36e5;
+  const pairs = [];
+  for (const f of flights.filter(isFlight)) {
+    timings.forEach((t, i) => {
+      const min = (t.end - t.start) / 6e4;
+      // Too short to be this flight, or so long that it covers much more than it.
+      if (min < f.min * 0.7 || min > f.min + 240) return;
+      let gap;
+      if (f.depUtc) {
+        gap = t.start - Date.parse(f.depUtc);
+        if (gap < -3 * HOUR || gap > 8 * HOUR) return; // boarding early, or delayed
+      } else {
+        // No scheduled time: the day has to fit, allowing for time zones.
+        gap = t.start - Date.parse(`${f.date}T12:00:00Z`);
+        if (Math.abs(gap) > 26 * HOUR) return;
+      }
+      pairs.push({ id: f.id, i, score: Math.abs(gap) / HOUR + Math.abs(min - f.min) / 60 });
+    });
+  }
+  const best = new Map(), used = new Set();
+  for (const p of pairs.sort((a, b) => a.score - b.score)) {
+    if (best.has(p.id) || used.has(p.i)) continue;
+    best.set(p.id, timings[p.i]); used.add(p.i);
+  }
+  return flights.map(f => {
+    const t = best.get(f.id);
+    return t ? { ...f, min: Math.round((t.end - t.start) / 6e4), scheduledMin: f.min, minEstimated: false, measured: true } : f;
+  });
+}
+
 // ---- periods: {type:'month', key:'2026-03'} | {type:'year', key:'2026'} | {type:'all', key:''}
 
 export const inPeriod = (date, period) => date.startsWith(period.key);
