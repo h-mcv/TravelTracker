@@ -71,39 +71,90 @@ export function boardingPass(f, miles) {
 
 export function addFlight(app) {
   const sheet = openSheet('Add a flight');
-  const draft = { number: '', date: localDay() };
+  // `more` holds the later flights of a connection; `found` saves repeat lookups, which cost allowance.
+  const draft = { number: '', date: localDay(), more: [] };
+  const found = new Map();
+  const tidy = v => v.toUpperCase().replace(/\s+/g, '');
+  const numberInput = value => el('input', { type: 'text', placeholder: 'e.g. EI154', autocapitalize: 'characters', autocomplete: 'off',
+    autocorrect: 'off', value });
 
   const ask = () => {
     sheet.title('Add a flight');
-    const number = el('input', { type: 'text', placeholder: 'e.g. EI154', autocapitalize: 'characters', autocomplete: 'off',
-      autocorrect: 'off', value: draft.number });
+    const number = numberInput(draft.number);
     const date = el('input', { type: 'date', value: draft.date });
+    const extras = draft.more.map((leg, i) => {
+      const nth = i ? 'Third' : 'Second';
+      const n = numberInput(leg.number), d = el('input', { type: 'date', value: leg.date || draft.date });
+      // Until it is changed, a later flight's date follows the first one.
+      d.addEventListener('change', () => { leg.date = d.value; });
+      date.addEventListener('change', () => { if (!leg.date) d.value = date.value; });
+      return { n, d, leg, node: el('div', { class: 'leg' },
+        el('div', { class: 'leg-head' }, el('b', {}, `${nth} flight`),
+          el('button', { type: 'button', class: 'link-danger', onclick: () => { keep(); draft.more.splice(i, 1); ask(); } }, 'Remove')),
+        el('label', {}, 'Flight number'), n, el('label', {}, 'Date of departure'), d) };
+    });
     const error = el('p', { class: 'error' });
-    const button = el('button', { class: 'btn', type: 'submit' }, 'Find flight');
-    const keep = () => { draft.number = number.value.toUpperCase().replace(/\s+/g, ''); draft.date = date.value; };
+    const button = el('button', { class: 'btn', type: 'submit' }, extras.length ? 'Find flights' : 'Find flight');
+    const keep = () => {
+      draft.number = tidy(number.value); draft.date = date.value;
+      for (const x of extras) x.leg.number = tidy(x.n.value);
+    };
+    const tooOld = day => Date.parse(localDay()) - Date.parse(day) > 365 * 864e5;
     const submit = e => {
       e.preventDefault(); keep();
-      if (!draft.number || !draft.date) { error.textContent = 'Enter the flight number and date.'; return; }
-      if (Date.parse(localDay()) - Date.parse(draft.date) > 365 * 864e5) {
-        return manual('Automatic lookup only reaches back one year, so this one needs its airports.');
+      const wanted = [{ number: draft.number, date: draft.date },
+        ...draft.more.map(l => ({ number: l.number, date: l.date || draft.date }))];
+      if (wanted.some(w => !w.number || !w.date)) { error.textContent = 'Enter the flight number and date for each flight.'; return; }
+      if (wanted.some(w => tooOld(w.date))) {
+        if (wanted.length === 1) return manual('Automatic lookup only reaches back one year, so this one needs its airports.');
+        error.textContent = 'Automatic lookup only reaches back one year. Add older flights one at a time by hand.';
+        return;
       }
       busy(button, error, async () => {
-        const [{ candidates }, airports] = await Promise.all([app.api.lookup(draft.number, draft.date), loadAirports()]);
-        const found = candidates.map(c => complete(c, airports)).filter(Boolean);
-        if (!found.length) return manual('No flight found for that number and date. Check them, or enter the airports yourself.');
-        if (found.length === 1) confirm(found[0], ask); else choose(found);
+        const airports = await loadAirports();
+        const legs = [];
+        for (const w of wanted) {
+          const matches = (await lookup(w)).map(c => complete(c, airports, w.number)).filter(Boolean);
+          if (!matches.length) {
+            if (wanted.length === 1) return manual('No flight found for that number and date. Check them, or enter the airports yourself.');
+            throw new Error(`No flight found for ${w.number} on ${longDate(w.date)}. Check the number and date.`);
+          }
+          legs.push(matches);
+        }
+        if (legs.length > 1) return confirmConnection(legs);
+        if (legs[0].length === 1) confirm(legs[0][0], ask); else choose(legs[0]);
       });
     };
-    sheet.show(el('form', { onsubmit: submit }, el('label', {}, 'Flight number'), number, el('label', {}, 'Date of departure'), date, button), error,
-      el('button', { class: 'btn alt', onclick: () => { keep(); manual(); } }, 'Enter it by hand'));
+    const addLeg = draft.more.length < 2 ? el('button', { type: 'button', class: 'btn alt', onclick: () => {
+      keep(); draft.more.push({ number: '', date: '' }); ask();
+    } }, '+ Add connection') : null;
+    sheet.show(el('form', { onsubmit: submit }, el('label', {}, 'Flight number'), number, el('label', {}, 'Date of departure'), date,
+      ...extras.map(x => x.node), addLeg, button), error,
+      extras.length ? null : el('button', { class: 'btn alt', onclick: () => { keep(); manual(); } }, 'Enter it by hand'));
+    if (extras.length) extras[extras.length - 1].node.scrollIntoView({ block: 'nearest' });
   };
 
-  const complete = (c, airports) => {
+  let lastLookup = 0;
+  const lookup = async ({ number, date }) => {
+    const key = `${number} ${date}`;
+    if (!found.has(key)) {
+      // The free flight data plan allows one request a second.
+      const wait = lastLookup + 1200 - Date.now();
+      if (wait > 0) await new Promise(r => setTimeout(r, wait));
+      const { candidates } = await app.api.lookup(number, date);
+      lastLookup = Date.now();
+      if (!candidates.length) return candidates;
+      found.set(key, candidates);
+    }
+    return found.get(key);
+  };
+
+  const complete = (c, airports, typed) => {
     const from = completeAirport(airports, c.from), to = completeAirport(airports, c.to);
     if (!from.iata || !to.iata || from.lat === null || to.lat === null) return null;
     const km = Math.round(distanceKm(from, to));
     const timed = c.depUtc && c.arrUtc ? Math.round((Date.parse(c.arrUtc) - Date.parse(c.depUtc)) / 60000) : 0;
-    return { ...c, from, to, km, number: c.number || draft.number, source: 'api',
+    return { ...c, from, to, km, number: c.number || typed, source: 'api',
       min: timed > 0 ? timed : estimateMinutes(km), minEstimated: !(timed > 0) };
   };
 
@@ -114,6 +165,30 @@ export function addFlight(app) {
         el('div', { class: 'grow' }, el('b', {}, `${f.from.iata} → ${f.to.iata}`),
           el('small', {}, `${f.from.city} to ${f.to.city} ${f.depLocal || ''}`)))),
       el('button', { class: 'btn alt', onclick: ask }, 'Back'));
+  };
+
+  const confirmConnection = options => {
+    // A number can fly several routes in a day, so take the combination that joins up.
+    const combos = options.reduce((all, matches) => all.flatMap(c => matches.map(m => [...c, m])), [[]]);
+    const check = legs => checkConnection(legs.map((l, i) => ({ ...l, id: String(i) })));
+    const joined = combos.find(c => check(c).ok);
+    const legs = joined ? check(joined).legs : combos[0];
+    sheet.title(joined ? 'Is this right?' : 'These do not connect');
+    const error = el('p', { class: 'error' });
+    const yes = el('button', { class: 'btn', onclick: () => busy(yes, error, async () => {
+      const ids = [];
+      for (const { id: _, ...leg } of legs) {
+        // Reuse a leg that is already saved, so a half-finished add can be tried again.
+        const saved = app.flights().find(f => f.date === leg.date && f.number === leg.number &&
+          f.from.iata === leg.from.iata && f.to.iata === leg.to.iata);
+        ids.push((saved || await app.add(leg)).id);
+      }
+      if (joined) await app.connect(ids);
+      sheet.close();
+    }) }, joined ? 'Yes, add connection' : 'Add as separate flights');
+    sheet.show(joined ? null : el('p', { class: 'note' }, check(combos[0]).reason),
+      ...legs.map(l => boardingPass(l, app.user().miles)), credit(), error, yes,
+      el('button', { class: 'btn alt', onclick: ask }, 'No, go back'));
   };
 
   const manual = message => {
