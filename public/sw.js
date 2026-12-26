@@ -1,7 +1,7 @@
 // Network first, so a new deploy shows up at once; the saved copy is for being offline or on a very weak signal.
-const CACHE = 'flightlog-v2';
+const CACHE = 'flightlog-v3';
 const SHELL = ['/', 'styles.css', 'manifest.webmanifest', 'vendor/geo.js', 'data/airports.json', 'data/world.json', 'data/iso.json',
-  'icons/icon-180.png', ...['app', 'api', 'add', 'airports', 'continents', 'countries', 'demo', 'dom', 'logic', 'map', 'places', 'replay', 'sheets', 'wrapped']
+  'icons/icon-180.png', ...['app', 'api', 'add', 'airports', 'continents', 'countries', 'demo', 'dom', 'logic', 'map', 'people', 'places', 'replay', 'sheets', 'wrapped']
     .map(f => `js/${f}.js`)];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(

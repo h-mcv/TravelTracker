@@ -5,6 +5,7 @@ import { Atlas, loadWorld } from './map.js';
 import { flightList, settings } from './sheets.js';
 import { addFlight } from './add.js';
 import { worldView } from './countries.js';
+import { emptySocial } from './people.js';
 import { openReplay } from './replay.js';
 import { openWrapped } from './wrapped.js';
 
@@ -30,7 +31,7 @@ const setOutbox = list => store.set(OUTBOX, JSON.stringify(list));
 const newId = () => `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
 let syncing = false;
-let saving = false, unsaved = null;
+const saving = {}; // one entry for each part of the profile with a save in flight
 async function sync() {
   if (inDemo || syncing || !state.user) return;
   syncing = true;
@@ -45,6 +46,25 @@ async function sync() {
       changed();
     }
   } finally { syncing = false; }
+}
+
+/**
+ * Shown at once. Saves go one at a time and send the latest value, so quick ticking cannot arrive out of order.
+ */
+async function saveProfile(key, value) {
+  const before = state.user[key];
+  state.user = { ...state.user, [key]: value };
+  changed();
+  if (saving[key]) return;
+  saving[key] = { before };
+  try {
+    let sent;
+    do { sent = state.user[key]; await app.api[key](sent); } while (sent !== state.user[key]);
+  } catch (e) {
+    state.user = { ...state.user, [key]: saving[key].before };
+    changed();
+    window.alert(`Not saved: ${e.message}`);
+  } finally { delete saving[key]; }
 }
 
 const app = {
@@ -75,21 +95,16 @@ const app = {
     }
     apply(await app.api.deleteFlight(id));
   },
-  // Shown at once. Saves go one at a time and send the latest list, so quick ticking cannot arrive out of order.
-  async saveVisited(codes) {
-    unsaved ||= { before: state.user.visited };
-    state.user = { ...state.user, visited: codes };
+  social: () => state.user.social || emptySocial(),
+  saveVisited: codes => saveProfile('visited', codes),
+  saveSocial: social => saveProfile('social', social),
+  async tag(ids, who) {
+    for (const id of ids) {
+      if (id.startsWith('pending-')) setOutbox(outbox().map(t => t.id === id ? { ...t, with: who } : t));
+      else await app.api.tagTrip(id, who);
+      state.flights = state.flights.map(f => f.id === id ? { ...f, with: who } : f);
+    }
     changed();
-    if (saving) return;
-    saving = true;
-    try {
-      let sent;
-      do { sent = state.user.visited; await app.api.visited(sent); } while (sent !== state.user.visited);
-    } catch (e) {
-      state.user = { ...state.user, visited: unsaved.before };
-      changed();
-      window.alert(`Not saved: ${e.message}`);
-    } finally { saving = false; unsaved = null; }
   },
   async signOut() {
     if (inDemo) return location.assign('/');

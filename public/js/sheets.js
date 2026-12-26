@@ -1,6 +1,7 @@
 // The slide-up screens: add a flight, flight list, one journey, settings.
 import { el, flag, countryName, distance, duration, longDate, localDay, plural } from './dom.js';
 import { loadAirports, searchAirports, nearestAirports } from './airports.js';
+import { whoText, whoPicker, newTag } from './people.js';
 import { toJourneys, MODES, modeOf, isFlight, label } from './logic.js';
 
 export const credit = () => el('p', { class: 'note' }, 'Flight data by ',
@@ -118,7 +119,8 @@ export function flightList(app, journeys, period) {
       } },
       selecting ? el('span', {}, on ? '☑' : '☐') : el('span', {}, MODES[modeOf(j.legs[0])].icon),
       el('div', { class: 'grow' }, el('b', {}, `${title(j)} ${flag(j.to.cc)}`),
-        el('small', {}, `${longDate(j.date)} · ${j.legs.map(l => l.number).filter(Boolean).join(', ') || (j.legs[0].source === 'ticket' ? 'from a ticket' : 'entered by hand')} · ${distance(j.km, app.user().miles)}`)),
+        el('small', {}, `${longDate(j.date)} · ${j.legs.map(l => l.number).filter(Boolean).join(', ') || (j.legs[0].source === 'ticket' ? 'from a ticket' : 'entered by hand')} · ${distance(j.km, app.user().miles)}`),
+        j.legs[0].with?.length ? el('small', {}, `With ${whoText(app.social(), j.legs[0].with)}`) : null),
       j.legs.some(l => l.pending) ? el('span', { class: 'tag' }, 'Waiting to sync') : null,
       j.legs.length > 1 ? el('span', { class: 'tag' }, 'Connection') : null);
     });
@@ -148,7 +150,12 @@ function journeyDetail(app, journey) {
   }) }, 'Split into separate flights') : null;
   const layover = journey.layovers.length
     ? el('p', { class: 'note' }, `${plural(journey.legs.length, 'leg')}, connecting in ${journey.layovers.map(a => a.city).join(' and ')}.`) : null;
-  sheet.show(layover, ...legs, split, error);
+  // Changes are saved as they are made, to every leg of the trip.
+  const who = whoPicker(app, journey.legs[0].with || [], ids => {
+    error.textContent = '';
+    app.tag(journey.legs.map(l => l.id), ids).catch(e => { error.textContent = `Not saved: ${e.message}`; });
+  });
+  sheet.show(layover, who, ...legs, split, error);
 }
 
 // ---------------------------------------------------------------- settings
@@ -164,10 +171,61 @@ export function settings(app) {
     if (a) save({ home: { iata: a.iata, name: a.name, city: a.city, cc: a.cc, lat: a.lat, lon: a.lon } });
   });
   sheet.show(picker, check('Show distances in miles', 'miles'), check('Count layover countries as visited', 'countLayovers'), error,
+    el('button', { class: 'btn alt', onclick: () => peopleSheet(app) }, '👥 People and groups'),
     el('p', { class: 'note' }, app.api.demo ? 'Demo mode: nothing is saved.' : `Signed in as ${user.email}`),
     el('button', { class: 'btn alt', onclick: () => app.signOut() }, app.api.demo ? 'Leave the demo' : 'Sign out'),
     app.api.demo ? null : el('button', { class: 'btn danger', onclick: () => {
       if (window.confirm('Delete your account and every saved trip? This cannot be undone.')) app.deleteAccount().catch(e => { error.textContent = e.message; });
     } }, 'Delete my account and data'),
     credit());
+}
+
+// ---------------------------------------------------------------- people and groups
+
+function peopleSheet(app) {
+  const sheet = openSheet('People and groups');
+  const members = new Set(); // ticked for the group being made
+  let groupName = '';
+
+  const draw = () => {
+    const social = app.social();
+    const save = change => { app.saveSocial({ ...social, ...change }); draw(); };
+    const person = el('input', { type: 'text', placeholder: 'Name, e.g. Steve', autocapitalize: 'words', autocomplete: 'off', maxlength: '40' });
+    const addPerson = e => {
+      e.preventDefault();
+      const name = person.value.trim();
+      if (!name || social.people.some(p => p.name.toLowerCase() === name.toLowerCase())) return;
+      save({ people: [...social.people, { id: newTag(), name }] });
+    };
+    const group = el('input', { type: 'text', placeholder: 'Group name, e.g. Fam', autocapitalize: 'words', autocomplete: 'off', maxlength: '40', value: groupName,
+      oninput: () => { groupName = group.value; } });
+    const error = el('p', { class: 'error' });
+    const addGroup = () => {
+      if (!groupName.trim() || !members.size) { error.textContent = 'Name the group and pick who is in it.'; return; }
+      const next = { id: newTag(), name: groupName.trim(), members: [...members] };
+      groupName = ''; members.clear();
+      save({ groups: [...social.groups, next] });
+    };
+    const row = (title, detail, remove) => el('div', { class: 'row' }, el('div', { class: 'grow' }, el('b', {}, title), detail ? el('small', {}, detail) : null),
+      el('button', { type: 'button', class: 'link-danger', onclick: remove }, 'Delete'));
+
+    sheet.show(
+      el('h3', {}, 'People'),
+      ...social.people.map(p => row(p.name, null, () => {
+        if (!window.confirm(`Delete ${p.name}? They come off every trip and country.`)) return;
+        members.delete(p.id);
+        const without = ids => ids.filter(id => id !== p.id);
+        save({ people: social.people.filter(x => x.id !== p.id), groups: social.groups.map(g => ({ ...g, members: without(g.members) })),
+          countries: Object.fromEntries(Object.entries(social.countries).map(([c, ids]) => [c, without(ids)])) });
+      })),
+      el('form', { class: 'add-name', onsubmit: addPerson }, person, el('button', { type: 'submit' }, 'Add')),
+      el('h3', {}, 'Groups'),
+      ...social.groups.map(g => row(g.name, social.people.filter(p => g.members.includes(p.id)).map(p => p.name).join(', '),
+        () => save({ groups: social.groups.filter(x => x.id !== g.id) }))),
+      ...(social.people.length ? [group, el('div', { class: 'who' }, social.people.map(p => el('button', { type: 'button',
+        class: members.has(p.id) ? 'on' : '', onclick: () => { members.has(p.id) ? members.delete(p.id) : members.add(p.id); draw(); } }, p.name))),
+      error, el('button', { class: 'btn alt', onclick: addGroup }, 'Create group')]
+        : [el('p', { class: 'note' }, 'Add some people first, then group them.')]));
+  };
+  draw();
 }

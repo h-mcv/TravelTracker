@@ -39,3 +39,7 @@ CREATE TABLE IF NOT EXISTS visited (
   user_id TEXT PRIMARY KEY,
   codes TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS social (
+  user_id TEXT PRIMARY KEY,
+  data TEXT NOT NULL
+);

@@ -27,6 +27,8 @@ export const remote = {
   signIn: (email, password) => call('POST', '/auth/password', { email, password }),
   ticket: (data, type) => call('POST', '/api/ticket', { data, type }),
   visited: codes => call('PUT', '/api/visited', { codes }),
+  social: data => call('PUT', '/api/social', data),
+  tagTrip: (id, ids) => call('PUT', `/api/flights/${id}`, { with: ids }),
   logout: () => call('POST', '/auth/logout'),
   deleteAccount: () => call('DELETE', '/api/account'),
 };
@@ -57,6 +59,8 @@ export function demo(today) {
     settings: async s => { Object.assign(data.user, s); },
     ticket: async () => { throw new Error('Ticket reading is switched off in the demo.'); },
     visited: async codes => { data.user.visited = codes; },
+    social: async s => { data.user.social = s; },
+    tagTrip: async (id, ids) => { data.flights = data.flights.map(f => f.id === id ? { ...f, with: ids } : f); },
     logout: async () => {},
     deleteAccount: async () => {},
   };

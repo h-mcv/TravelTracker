@@ -20,6 +20,22 @@ function place(p, mode) {
 
 export { isDate };
 
+const tagId = v => typeof v === 'string' && /^[a-z0-9-]{1,40}$/.test(v);
+export const cleanWith = v => [...new Set(Array.isArray(v) ? v : [])].filter(tagId).slice(0, 30);
+
+/** People, groups of them, and who each country was visited with. */
+export function cleanSocial(input) {
+  const named = (list, max) => (Array.isArray(list) ? list : []).slice(0, max)
+    .filter(x => x && tagId(x.id) && text(x.name, 40));
+  const people = named(input?.people, 100).map(p => ({ id: p.id, name: text(p.name, 40) }));
+  const known = new Set(people.map(p => p.id));
+  const only = ids => cleanWith(ids).filter(id => known.has(id));
+  const groups = named(input?.groups, 50).map(g => ({ id: g.id, name: text(g.name, 40), members: only(g.members) }));
+  const countries = Object.fromEntries(Object.entries(input?.countries || {}).slice(0, 300)
+    .filter(([code]) => /^[A-Z]{2}$/.test(code)).map(([code, ids]) => [code, only(ids)]).filter(([, ids]) => ids.length));
+  return { people, groups, countries };
+}
+
 export function cleanFlight(input) {
   const mode = input?.mode || 'flight';
   if (!Object.hasOwn(MODES, mode)) return null;
@@ -40,5 +56,6 @@ export function cleanFlight(input) {
     airline: text(input.airline), aircraft: text(input.aircraft), reg: text(input.reg, 12),
     km: guess.km, min: believable ? timed : guess.min, minEstimated: !believable,
     source: ['api', 'ticket'].includes(input.source) ? input.source : 'manual',
+    with: cleanWith(input.with),
   };
 }

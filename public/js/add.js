@@ -2,6 +2,7 @@
 import { el, localDay, longDate } from './dom.js';
 import { loadAirports, searchAirports, completeAirport } from './airports.js';
 import { searchPlaces, placesAt } from './places.js';
+import { whoPicker } from './people.js';
 import { openSheet, busy, boardingPass, airportPicker, hereButton, credit } from './sheets.js';
 import { connectionCandidates, checkConnection, distanceKm, estimateTrip, isFlight, label, modeOf, withYear, MODES } from './logic.js';
 
@@ -74,7 +75,7 @@ async function prepare(file) {
 export function addFlight(app) {
   const sheet = openSheet('Add a trip');
   // `more` holds the later flights of a connection; `found` saves repeat lookups, which cost allowance.
-  const draft = { tab: 'flight', number: '', date: localDay(), more: [], road: 'car', from: null, to: null, operator: '' };
+  const draft = { who: [], tab: 'flight', number: '', date: localDay(), more: [], road: 'car', from: null, to: null, operator: '' };
   const found = new Map();
   const textInput = (value, placeholder, caps) => el('input', { type: 'text', placeholder, autocomplete: 'off', autocorrect: 'off',
     autocapitalize: caps ? 'characters' : 'words', value });
@@ -338,17 +339,19 @@ export function addFlight(app) {
   const noteList = notes => (notes || []).map(n => el('p', { class: n.startsWith('✓') ? 'note good' : 'note' }, n));
 
   /** Reuse a trip that is already saved, so a half-finished add can be tried again. */
+  const who = () => whoPicker(app, draft.who, ids => { draft.who = ids; });
+
   const save = async trip => app.flights().find(f => f.date === trip.date && modeOf(f) === modeOf(trip) && f.number === trip.number &&
-    label(f.from) === label(trip.from) && label(f.to) === label(trip.to)) || app.add(trip);
+    label(f.from) === label(trip.from) && label(f.to) === label(trip.to)) || app.add({ ...trip, with: draft.who });
 
   const confirm = (trip, back, notes) => {
     sheet.title('Is this right?');
     const error = el('p', { class: 'error' });
     const yes = el('button', { class: 'btn', onclick: () => busy(yes, error, async () => {
-      const added = await app.add(trip);
+      const added = await app.add({ ...trip, with: draft.who });
       offerConnection(added);
     }) }, 'Yes, add it');
-    sheet.show(...noteList(notes), boardingPass(trip, app.user().miles), trip.source === 'api' ? credit() : null, error, yes,
+    sheet.show(...noteList(notes), boardingPass(trip, app.user().miles), trip.source === 'api' ? credit() : null, who(), error, yes,
       notes ? el('button', { class: 'btn alt', onclick: () => edit(trip) }, 'Change something') : null,
       el('button', { class: 'btn alt', onclick: back }, 'No, go back'));
   };
@@ -369,7 +372,7 @@ export function addFlight(app) {
     }) }, ordered ? 'Yes, add connection' : `Yes, add ${shown.length === 1 ? 'it' : 'all ' + shown.length}`);
     sheet.show(...[warning, reason].filter(Boolean).map(t => el('p', { class: 'note' }, t)),
       ...shown.flatMap(t => [boardingPass(t, app.user().miles), ...noteList(items.find(i => i.trip.number === t.number && i.trip.date === t.date)?.notes)]),
-      shown.some(t => t.source === 'api') ? credit() : null, error, yes,
+      shown.some(t => t.source === 'api') ? credit() : null, who(), error, yes,
       el('button', { class: 'btn alt', onclick: ask }, 'No, go back'));
   };
 

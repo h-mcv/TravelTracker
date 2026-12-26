@@ -1,6 +1,6 @@
 import { connectFlights, splitJourney, removeFlight } from '../public/js/logic.js';
 import { lookupFlight, LookupError } from './aerodatabox.js';
-import { cleanFlight, isDate } from './validate.js';
+import { cleanFlight, cleanSocial, cleanWith, isDate } from './validate.js';
 import { readTicket, TicketError } from './gemini.js';
 
 const SESSION_DAYS = 180;
@@ -205,7 +205,9 @@ async function api(req, env, url) {
 
   if (route === 'GET me') {
     const row = await env.DB.prepare('SELECT codes FROM visited WHERE user_id = ?1').bind(user.id).first();
-    return json({ user: { ...profile(user), visited: row ? JSON.parse(row.codes) : [] }, flights: await loadFlights(env, user.id) });
+    const social = await env.DB.prepare('SELECT data FROM social WHERE user_id = ?1').bind(user.id).first();
+    return json({ user: { ...profile(user), visited: row ? JSON.parse(row.codes) : [], social: cleanSocial(social && JSON.parse(social.data)) },
+      flights: await loadFlights(env, user.id) });
   }
 
   if (route === 'PUT settings') {
@@ -229,6 +231,21 @@ async function api(req, env, url) {
     const codes = [...new Set(Array.isArray(body.codes) ? body.codes : [])].filter(c => /^[A-Z]{2}$/.test(c)).slice(0, 300);
     await env.DB.prepare('INSERT INTO visited (user_id, codes) VALUES (?1, ?2) ON CONFLICT (user_id) DO UPDATE SET codes = ?2')
       .bind(user.id, JSON.stringify(codes)).run();
+    return json({ ok: true });
+  }
+
+  if (route === 'PUT social') {
+    await env.DB.prepare('INSERT INTO social (user_id, data) VALUES (?1, ?2) ON CONFLICT (user_id) DO UPDATE SET data = ?2')
+      .bind(user.id, JSON.stringify(cleanSocial(body))).run();
+    return json({ ok: true });
+  }
+
+  // Only the tags of a saved trip can be changed.
+  if (route === 'PUT flights' && path[1]) {
+    const row = await env.DB.prepare('SELECT data FROM flights WHERE id = ?1 AND user_id = ?2').bind(path[1], user.id).first();
+    if (!row) return fail('Not found.', 404);
+    await env.DB.prepare('UPDATE flights SET data = ?1 WHERE id = ?2 AND user_id = ?3')
+      .bind(JSON.stringify({ ...JSON.parse(row.data), with: cleanWith(body.with) }), path[1], user.id).run();
     return json({ ok: true });
   }
 
@@ -268,7 +285,7 @@ async function api(req, env, url) {
   }
 
   if (route === 'DELETE account') {
-    await env.DB.batch(['flights', 'sessions', 'lookups', 'passwords', 'visited']
+    await env.DB.batch(['flights', 'sessions', 'lookups', 'passwords', 'visited', 'social']
       .map(t => env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?1`).bind(user.id))
       .concat(env.DB.prepare('DELETE FROM users WHERE id = ?1').bind(user.id)));
     return json({ ok: true }, 200, { 'set-cookie': cookie(url, 'fl_session', '', 0) });

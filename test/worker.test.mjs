@@ -193,3 +193,19 @@ test('drives and visited countries are saved, and tickets are read without stori
   assert.equal(asked.headers['x-goog-api-key'], 'k');
   delete env.GEMINI_API_KEY;
 });
+
+test('people, groups and trip tags are saved, and junk is dropped', async () => {
+  const cookie = session(await password('/auth/signup', 'who@example.com', 'long enough'));
+  await send('/api/social', { method: 'PUT', cookie, body: { people: [{ id: 'steve', name: ' Steve ' }, { id: 'BAD ID', name: 'x' }],
+    groups: [{ id: 'fam', name: 'Fam', members: ['steve', 'nobody'] }], countries: { FR: ['steve'], nope: ['steve'] } } });
+  const place = (city, lat, lon) => ({ city, name: city, lat, lon });
+  const made = await (await send('/api/flights', { method: 'POST', cookie,
+    body: { flight: { mode: 'car', date: '2026-04-01', from: place('A', 53, -9), to: place('B', 53.3, -6) } } })).json();
+  assert.deepEqual(made.flight.with, []);
+  assert.equal((await send(`/api/flights/${made.flight.id}`, { method: 'PUT', cookie, body: { with: ['steve', '<b>'] } })).status, 200);
+  const data = await (await send('/api/me', { cookie })).json();
+  assert.deepEqual(data.user.social, { people: [{ id: 'steve', name: 'Steve' }], groups: [{ id: 'fam', name: 'Fam', members: ['steve'] }], countries: { FR: ['steve'] } });
+  assert.deepEqual(data.flights[0].with, ['steve']);
+  const stranger = session(await password('/auth/signup', 'other-who@example.com', 'long enough'));
+  assert.equal((await send(`/api/flights/${made.flight.id}`, { method: 'PUT', cookie: stranger, body: { with: [] } })).status, 404);
+});

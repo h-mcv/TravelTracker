@@ -38,5 +38,7 @@ export function demoData(today) {
     flights.push({ id: `g${i}`, journeyId: null, mode, number: '', date: ago(days), from, to, airline: '', aircraft: '',
       km, min, depLocal: null, arrLocal: null, depUtc: null, arrUtc: null, source: 'manual' });
   });
-  return { user: { name: 'Demo', email: '', home: P.DUB, countLayovers: false, miles: false, visited: ['ES', 'GR', 'MA'] }, flights };
+  return { user: { name: 'Demo', email: '', home: P.DUB, countLayovers: false, miles: false, visited: ['ES', 'GR', 'MA'], social: {
+    people: [{ id: 'steve', name: 'Steve' }, { id: 'bob', name: 'Bob' }, { id: 'john', name: 'John' }],
+    groups: [{ id: 'fam', name: 'Fam', members: ['steve', 'bob', 'john'] }], countries: { GR: ['steve'] } } }, flights };
 }
