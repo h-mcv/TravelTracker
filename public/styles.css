@@ -120,3 +120,56 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .signin input { margin-bottom: 8px; }
 .signin form .btn { width: 100%; }
 .signin .error:empty { display: none; }
+
+/* ---- iPhone polish ---- */
+:root { color-scheme: dark; }
+button, a, label, input { touch-action: manipulation; }
+button, .btn { transition: transform .12s ease, opacity .12s ease; }
+button:active:not(:disabled), .btn:active { transform: scale(.97); opacity: .8; }
+
+/* Home screen app: iOS can report a viewport shorter than the screen, leaving a strip at the bottom. */
+@media (display-mode: standalone) {
+  html, body { height: 100vh; }
+  #app, .sheet-back, .overlay { bottom: auto; height: 100vh; }
+}
+
+/* Easier to hit with a thumb. */
+.chip { min-height: 40px; padding: 8px 15px; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.seg button { min-height: 38px; }
+.period { margin: 2px 0; font-size: 17px; }
+.period button { min-height: 44px; }
+.actions button { min-height: 46px; }
+.stat b { font-size: 22px; letter-spacing: -.02em; }
+
+/* Sheets slide up, have a handle and a round close button. */
+.sheet-back { animation: fade .2s ease both; }
+.sheet { animation: up .32s cubic-bezier(.2, .8, .2, 1) both; }
+.sheet header { position: relative; padding-top: 22px; touch-action: none; }
+.sheet header::before { content: ''; position: absolute; top: 8px; left: 50%; width: 36px; height: 5px;
+  margin-left: -18px; border-radius: 3px; background: var(--line); }
+.sheet .body { overscroll-behavior: contain; }
+.x { width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--card); color: var(--dim); font-size: 22px; line-height: 32px; }
+@keyframes fade { from { opacity: 0; } }
+@keyframes up { from { transform: translateY(100%); } }
+
+input[type=date] { display: block; text-align: left; }
+input[type=date]::-webkit-date-and-time-value { text-align: left; margin: 0; }
+
+/* Settings switches. */
+.check { justify-content: space-between; flex-direction: row-reverse; min-height: 50px; margin-top: 8px;
+  padding: 0 14px; background: var(--card); border-radius: 14px; }
+.check input { -webkit-appearance: none; appearance: none; flex: none; position: relative; width: 51px; height: 31px;
+  border-radius: 16px; background: var(--line); transition: background .2s; }
+.check input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%;
+  background: #fff; transition: transform .2s; }
+.check input:checked { background: var(--accent); }
+.check input:checked::after { transform: translateX(20px); }
+
+/* Sign-in: room to breathe, and the less used choices as plain links. */
+.signin { justify-content: flex-start; }
+.signin > :first-child { margin-top: auto; }
+.signin form { margin-top: 24px; }
+.signin .link { display: block; width: 100%; margin-top: 8px; padding: 12px; text-align: center; font-weight: 600;
+  color: var(--accent); text-decoration: none; }
+
+@media (prefers-reduced-motion: reduce) { .sheet, .sheet-back { animation: none; } button, .btn { transition: none; } }

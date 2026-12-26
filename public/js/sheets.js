@@ -11,10 +11,26 @@ export function openSheet(title) {
   const heading = el('h2', {}, title);
   const body = el('div', { class: 'body' });
   const close = () => back.remove();
-  const back = el('div', { class: 'sheet-back', onclick: e => { if (e.target === back) close(); } },
-    el('div', { class: 'sheet', role: 'dialog' }, el('header', {}, heading, el('button', { class: 'x', onclick: close }, 'Close')), body));
+  const header = el('header', {}, heading, el('button', { class: 'x', 'aria-label': 'Close', onclick: close }, '×'));
+  const sheet = el('div', { class: 'sheet', role: 'dialog' }, header, body);
+  const back = el('div', { class: 'sheet-back', onclick: e => { if (e.target === back) close(); } }, sheet);
+  swipeToClose(header, sheet, close);
   document.body.append(back);
   return { body, close, title: t => { heading.textContent = t; }, show: (...nodes) => { body.replaceChildren(...nodes.filter(Boolean)); body.scrollTop = 0; } };
+}
+
+/** Drag the top of a sheet down to dismiss it. */
+function swipeToClose(handle, sheet, close) {
+  let from = null, moved = 0;
+  handle.addEventListener('touchstart', e => { from = e.touches[0].clientY; moved = 0; }, { passive: true });
+  handle.addEventListener('touchmove', e => {
+    moved = Math.max(0, e.touches[0].clientY - from);
+    sheet.style.animation = 'none';
+    sheet.style.transform = `translateY(${moved}px)`;
+  }, { passive: true });
+  const end = () => { if (moved > 90) close(); else sheet.style.transform = ''; moved = 0; };
+  handle.addEventListener('touchend', end);
+  handle.addEventListener('touchcancel', end);
 }
 
 /** Run an action with the button disabled, showing any failure underneath. */

@@ -139,7 +139,7 @@ function passwordForm() {
     autocomplete: 'current-password', minlength: '8', required: true });
   const error = el('p', { class: 'error', role: 'alert' });
   const submit = el('button', { class: 'btn', type: 'submit' }, 'Sign in');
-  const swap = el('button', { class: 'btn alt', type: 'button', onclick: () => {
+  const swap = el('button', { class: 'link', type: 'button', onclick: () => {
     creating = !creating;
     submit.textContent = creating ? 'Create account' : 'Sign in';
     swap.textContent = creating ? 'I already have an account' : 'Create an account';
@@ -169,7 +169,7 @@ function signInScreen() {
     problem ? el('p', { class: 'error' }, messages[problem] || messages.failed) : null,
     passwordForm(),
     el('a', { class: 'btn alt', href: '/auth/login' }, 'Sign in with Google'),
-    el('a', { class: 'btn alt', href: '/?demo' }, 'Try the demo'),
+    el('a', { class: 'link', href: '/?demo' }, 'Try the demo'),
     iphone && !standalone ? el('p', { class: 'note' }, 'For the full-screen app: tap Share, then "Add to Home Screen", and sign in from the new icon.') : null));
 }
 
