@@ -219,3 +219,35 @@ test('a short hop counts only once you get to the end, and survives new routes',
   assert.equal(one(flights).to.city, 'Annecy');
   assert.equal(one(changeJourney(flights, { action: 'reset', id: 'n1' }, next).flights).to.city, 'Annecy');
 });
+
+const { gapIn, onwardAfter } = await import('../public/js/logic.js');
+
+test('the next leg is only asked about when the times cannot settle it', () => {
+  const legs = one(two()).legs; // lands 09:00, next leaves 11:00
+  assert.equal(onwardAfter(legs, 'n1', 30).safe, true);
+  assert.equal(onwardAfter(legs, 'n1', 100).safe, false);
+  assert.equal(onwardAfter(legs, 'n1', 100).spare, 20);
+  assert.equal(onwardAfter(legs, 'n2', 600), null);
+});
+
+test('a cancelled first leg leaves a gap before the next one, which a new leg fills', () => {
+  const next = ids(); next(); next(); next();
+  let flights = changeJourney(two(), { action: 'cancel', id: 'n1', how: 'before', missed: false }, next).flights;
+  const gap = one(flights).gap;
+  assert.deepEqual([gap.from.iata, gap.to.iata, gap.like.id, gap.cause], ['DUB', 'LHR', 'n1', 'n1']);
+  assert.equal(one(flights).from.iata, 'DUB');
+  flights = changeJourney(flights, { action: 'replace', id: 'n1', legs: [timed('DUB', 'LHR', '2026-03-01', '08:30', '09:30')] }, next).flights;
+  assert.equal(one(flights).gap, null);
+  assert.deepEqual(one(flights).done.map(l => l.from.iata), ['DUB', 'LHR']);
+});
+
+test('lost legs are filled one at a time, in order', () => {
+  const next = ids(); next(); next(); next();
+  let flights = changeJourney(two(), { action: 'cancel', id: 'n1', how: 'before', missed: true }, next).flights;
+  const add = leg => { flights = changeJourney(flights, { action: 'replace', id: gapIn(one(flights).legs).cause, legs: [leg] }, next).flights; };
+  add(timed('DUB', 'LHR', '2026-03-01', '14:00', '15:00'));
+  assert.equal(one(flights).gap.to.iata, 'DXB');
+  add(timed('LHR', 'DXB', '2026-03-01', '17:00', '23:00'));
+  assert.equal(one(flights).gap, null);
+  assert.deepEqual(one(flights).done.map(l => l.to.iata), ['LHR', 'DXB']);
+});

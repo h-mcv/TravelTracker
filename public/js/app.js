@@ -1,7 +1,7 @@
 import { el, number, localDay, duration, plural } from './dom.js';
 import { remote, demo } from './api.js';
 import { stats, shiftPeriod, periodLabel, toJourneys, inPeriod, MODES } from './logic.js';
-import { journeyDetail, journeyTitle } from './journey.js';
+import { journeyDetail, journeyTitle, upNext } from './journey.js';
 import { Atlas, loadWorld } from './map.js';
 import { flightList, settings } from './sheets.js';
 import { addFlight } from './add.js';
@@ -207,9 +207,8 @@ function refresh() {
   const journeys = toJourneys(state.flights);
   const later = journeys.filter(j => j.date > today && inPeriod(j.date, period));
   const upcoming = later.flatMap(j => j.done);
-  // Something happening about now, so a delay can be recorded in one tap.
-  const day = offset => localDay(new Date(Date.now() + offset * 864e5));
-  const current = journeys.find(j => j.legs.some(l => l.date >= day(-1) && l.date <= day(1)) && !j.legs.some(l => l.pending));
+  // On the day, the next leg is one tap from saying it is late.
+  const soon = upNext(state.flights);
   const tab = (type, label) => el('button', { class: period.type === type ? 'on' : '', onclick: () => {
     const key = type === 'all' ? '' : today.slice(0, type === 'month' ? 7 : 4);
     state.period = { type, key }; refresh();
@@ -229,8 +228,8 @@ function refresh() {
     news ? el('button', { class: 'banner', onclick: () => showWrapped(news) },
       `Your ${periodLabel(news)} wrapped is ready`, el('span', {}, '›')) : null,
     !state.user.home ? el('button', { class: 'banner', onclick: () => settings(app) }, 'Set your home airport', el('span', {}, '›')) : null,
-    current ? el('button', { class: 'banner quiet', onclick: () => journeyDetail(app, current) },
-      `${journeyTitle(current)} · delayed or cancelled?`, el('span', {}, '›')) : null,
+    soon ? el('button', { class: 'banner quiet', onclick: () => journeyDetail(app, soon.journey, soon.view) },
+      el('div', {}, el('small', {}, journeyTitle(soon.journey)), el('div', {}, soon.text)), el('span', {}, '›')) : null,
     el('div', { class: 'seg' }, tab('month', 'Month'), tab('year', 'Year'), tab('all', 'Lifetime')),
     el('div', { class: 'period' }, arrow(-1, '‹', 'Earlier'), el('span', {}, periodLabel(period)), arrow(1, '›', 'Later')),
     el('div', { class: 'stats' },

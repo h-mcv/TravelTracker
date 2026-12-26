@@ -4,8 +4,9 @@ import { el, localDay, longDate, flag, countryName } from './dom.js';
 import { loadAirports, searchAirports, completeAirport } from './airports.js';
 import { searchPlaces } from './places.js';
 import { whoPicker } from './people.js';
+import { legRow } from './journey.js';
 import { openSheet, busy, boardingPass, airportPicker, placePicker, credit } from './sheets.js';
-import { connectionCandidates, checkConnection, arrives, distanceKm, estimateTrip, isFlight, modeOf, withYear, MODES } from './logic.js';
+import { connectionCandidates, arrives, distanceKm, estimateTrip, isFlight, modeOf, withYear, MODES } from './logic.js';
 
 const TABS = [['flight', '✈️', 'Flight'], ['car', '🚗', 'Drive'], ['train', '🚆', 'Train'], ['ferry', '⛴️', 'Ferry']];
 const tidy = v => v.toUpperCase().replace(/\s+/g, '');
@@ -44,13 +45,38 @@ async function prepare(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+// Lookups cost allowance, so each is remembered, and they are spaced out for the free plan.
+const found = new Map();
+let lastLookup = 0;
+
+function complete(c, airports, typed) {
+  const from = completeAirport(airports, c.from), to = completeAirport(airports, c.to);
+  if (!from.iata || !to.iata || from.lat === null || to.lat === null) return null;
+  const timed = c.depUtc && c.arrUtc ? Math.round((Date.parse(c.arrUtc) - Date.parse(c.depUtc)) / 60000) : 0;
+  const guess = estimateTrip('flight', distanceKm(from, to));
+  return { ...c, mode: 'flight', from, to, km: guess.km, number: c.number || typed, source: 'api',
+    min: timed > 0 ? timed : guess.min, minEstimated: !(timed > 0) };
+}
+
+export async function findFlights(app, airports, number, date) {
+  const key = `${number} ${date}`;
+  if (!found.has(key)) {
+    const wait = lastLookup + 1200 - Date.now();
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    const { candidates } = await app.api.lookup(number, date);
+    lastLookup = Date.now();
+    if (!candidates.length) return [];
+    found.set(key, candidates);
+  }
+  return found.get(key).map(c => complete(c, airports, number)).filter(Boolean);
+}
+
 /** `replace` is the saved leg that went wrong, when what is being added is the way onwards from it. */
 export function addFlight(app, { replace = null, done } = {}) {
   const sheet = openSheet(replace ? 'Your new route' : 'Add a journey');
-  // `legs` is the journey so far; `more` holds the later flights of a connection; `found` saves repeat lookups, which cost allowance.
-  const draft = { legs: [], hop: null, who: replace?.with || [], tab: 'flight', number: '', date: replace?.date || localDay(), more: [],
+  // `legs` is the journey so far.
+  const draft = { legs: [], hop: null, who: replace?.with || [], tab: 'flight', number: '', date: replace?.date || localDay(),
     road: 'car', from: null, to: null, operator: '', depLocal: '', arrLocal: '' };
-  const found = new Map();
   const textInput = (value, placeholder, caps) => el('input', { type: 'text', placeholder, autocomplete: 'off', autocorrect: 'off',
     autocapitalize: caps ? 'characters' : 'words', value });
 
@@ -70,7 +96,7 @@ export function addFlight(app, { replace = null, done } = {}) {
       const landed = arrives(last);
       draft.date = landed === null ? last.date : new Date(landed * 6e4).toISOString().slice(0, 10);
     }
-    Object.assign(draft, { number: '', more: [], from: asPlace(standing()), to: null, operator: '', depLocal: '', arrLocal: '' });
+    Object.assign(draft, { number: '', from: asPlace(standing()), to: null, operator: '', depLocal: '', arrLocal: '' });
     ask();
   };
 
@@ -101,89 +127,25 @@ export function addFlight(app, { replace = null, done } = {}) {
   const flightForm = () => {
     const number = textInput(draft.number, 'e.g. EI154', true);
     const date = el('input', { type: 'date', value: draft.date });
-    const extras = draft.more.map((leg, i) => {
-      const nth = i ? 'Third' : 'Second';
-      const n = textInput(leg.number, 'e.g. EI154', true), d = el('input', { type: 'date', value: leg.date || draft.date });
-      // Until it is changed, a later flight's date follows the first one.
-      d.addEventListener('change', () => { leg.date = d.value; });
-      date.addEventListener('change', () => { if (!leg.date) d.value = date.value; });
-      return { n, leg, node: el('div', { class: 'leg' },
-        el('div', { class: 'leg-head' }, el('b', {}, `${nth} flight`),
-          el('button', { type: 'button', class: 'link-danger', onclick: () => { keep(); draft.more.splice(i, 1); ask(); } }, 'Remove')),
-        el('label', {}, 'Flight number'), n, el('label', {}, 'Date of departure'), d) };
-    });
     const error = el('p', { class: 'error' });
-    const button = el('button', { class: 'btn', type: 'submit' }, extras.length ? 'Find flights' : 'Find flight');
-    const keep = () => {
-      draft.number = tidy(number.value); draft.date = date.value;
-      for (const x of extras) x.leg.number = tidy(x.n.value);
-    };
+    const button = el('button', { class: 'btn', type: 'submit' }, 'Find flight');
+    const keep = () => { draft.number = tidy(number.value); draft.date = date.value; };
     const submit = e => {
       e.preventDefault(); keep();
-      const wanted = [{ number: draft.number, date: draft.date },
-        ...draft.more.map(l => ({ number: l.number, date: l.date || draft.date }))];
-      if (wanted.some(w => !w.number || !w.date)) { error.textContent = 'Enter the flight number and date for each flight.'; return; }
-      if (wanted.some(w => tooOld(w.date))) {
-        if (wanted.length === 1) return byHand({}, 'Automatic lookup only reaches back one year, so this one needs its airports.');
-        error.textContent = 'Automatic lookup only reaches back one year. Add older flights one at a time by hand.';
-        return;
-      }
+      if (!draft.number || !draft.date) { error.textContent = 'Enter the flight number and date.'; return; }
+      if (tooOld(draft.date)) return byHand({}, 'Automatic lookup only reaches back one year, so this one needs its airports.');
       busy(button, error, async () => {
         const airports = await loadAirports();
-        const legs = [];
-        for (const w of wanted) {
-          const matches = (await lookup(w)).map(c => complete(c, airports, w.number)).filter(Boolean);
-          if (!matches.length) {
-            if (wanted.length === 1) return byHand({}, 'No flight found for that number and date. Check them, or enter the airports yourself.');
-            throw new Error(`No flight found for ${w.number} on ${longDate(w.date)}. Check the number and date.`);
-          }
-          legs.push(matches);
-        }
-        if (legs.length > 1) return include(combine(legs).map(trip => ({ trip })));
-        if (legs[0].length === 1) include([{ trip: legs[0][0] }]); else choose(legs[0]);
+        const matches = await findFlights(app, airports, draft.number, draft.date);
+        if (!matches.length) return byHand({}, 'No flight found for that number and date. Check them, or enter the airports yourself.');
+        // A number can fly more than one route, so prefer the one leaving from where you are.
+        const here = standing();
+        const onward = matches.filter(m => m.from.iata === here?.iata);
+        if (matches.length === 1 || onward.length === 1) include([{ trip: onward[0] || matches[0] }]); else choose(matches);
       });
     };
-    const addLeg = draft.more.length < 2 ? el('button', { type: 'button', class: 'btn alt', onclick: () => {
-      keep(); draft.more.push({ number: '', date: '' }); ask();
-    } }, '+ Add connection') : null;
-    if (extras.length) requestAnimationFrame(() => extras[extras.length - 1].node.scrollIntoView({ block: 'nearest' }));
-    return [el('form', { onsubmit: submit }, el('label', {}, 'Flight number'), number, el('label', {}, 'Date of departure'), date,
-      ...extras.map(x => x.node), addLeg, button), error,
-    extras.length ? null : el('button', { class: 'btn alt', onclick: () => { keep(); byHand(); } }, 'Enter it by hand')];
-  };
-
-  let lastLookup = 0;
-  const lookup = async ({ number, date }) => {
-    const key = `${number} ${date}`;
-    if (!found.has(key)) {
-      // The free flight data plan allows one request a second.
-      const wait = lastLookup + 1200 - Date.now();
-      if (wait > 0) await new Promise(r => setTimeout(r, wait));
-      const { candidates } = await app.api.lookup(number, date);
-      lastLookup = Date.now();
-      if (!candidates.length) return candidates;
-      found.set(key, candidates);
-    }
-    return found.get(key);
-  };
-
-  const complete = (c, airports, typed) => {
-    const from = completeAirport(airports, c.from), to = completeAirport(airports, c.to);
-    if (!from.iata || !to.iata || from.lat === null || to.lat === null) return null;
-    const timed = c.depUtc && c.arrUtc ? Math.round((Date.parse(c.arrUtc) - Date.parse(c.depUtc)) / 60000) : 0;
-    const guess = estimateTrip('flight', distanceKm(from, to));
-    return { ...c, mode: 'flight', from, to, km: guess.km, number: c.number || typed, source: 'api',
-      min: timed > 0 ? timed : guess.min, minEstimated: !(timed > 0) };
-  };
-
-  /** A number can fly several routes in a day, so take the combination that joins up. */
-  const combine = options => {
-    const combos = options.reduce((all, matches) => all.flatMap(c => matches.map(m => [...c, m])), [[]]);
-    return combos.find(c => joinedOrder(c)) || combos[0];
-  };
-  const joinedOrder = trips => {
-    const check = checkConnection(trips.map((t, i) => ({ ...t, id: String(i) })));
-    return check.ok ? check.legs : null;
+    return [el('form', { onsubmit: submit }, el('label', {}, 'Flight number'), number, el('label', {}, 'Date of departure'), date, button), error,
+      el('button', { class: 'btn alt', onclick: () => { keep(); byHand(); } }, 'Enter it by hand')];
   };
 
   const choose = options => {
@@ -321,7 +283,7 @@ export function addFlight(app, { replace = null, done } = {}) {
     const from = airport(leg.fromCode, leg.fromPlace), to = airport(leg.toCode, leg.toPlace);
     if (number && date && !tooOld(date)) {
       try {
-        const matches = (await lookup({ number, date })).map(c => complete(c, airports, number)).filter(Boolean);
+        const matches = await findFlights(app, airports, number, date);
         const match = matches.find(m => (!from || m.from.iata === from.iata) && (!to || m.to.iata === to.iata));
         if (match) {
           notes.push('✓ The route matches the flight data.');
@@ -360,12 +322,14 @@ export function addFlight(app, { replace = null, done } = {}) {
     const error = el('p', { class: 'error' });
     const yes = el('button', { class: 'btn', onclick: () => busy(yes, error, save) },
       replace ? 'Save new route' : trips.length > 1 ? `Save journey · ${trips.length} legs` : 'Yes, add it');
-    const passes = draft.legs.flatMap((item, i) => [
-      ...noteList(item.notes), boardingPass(item.trip, app.user().miles),
-      el('div', { class: 'pass-actions' },
-        el('button', { type: 'button', class: 'link', onclick: () => { draft.legs.splice(i, 1); edit(item.trip); } }, 'Change'),
-        el('button', { type: 'button', class: 'link-danger', onclick: () => { draft.legs.splice(i, 1); review(); } }, 'Remove')),
-    ]);
+    const change = i => { const [item] = draft.legs.splice(i, 1); edit(item.trip); };
+    const remove = i => { draft.legs.splice(i, 1); review(); };
+    const link = (text, onclick, cls = 'link') => el('button', { type: 'button', class: cls, onclick }, text);
+    const passes = trips.length === 1
+      ? [...noteList(draft.legs[0].notes), boardingPass(trips[0], app.user().miles),
+        el('div', { class: 'pass-actions' }, link('Change', () => change(0)), link('Remove', () => remove(0), 'link-danger'))]
+      : draft.legs.flatMap((item, i) => [...noteList(item.notes), el('div', { class: 'leg-line' }, legRow(item.trip, () => change(i)),
+        el('button', { type: 'button', class: 'x', 'aria-label': 'Remove this leg', onclick: () => remove(i) }, '×'))]);
     sheet.show(draft.warning ? el('p', { class: 'note' }, draft.warning) : null, ...passes,
       trips.some(t => t.source === 'api') ? credit() : null,
       el('button', { type: 'button', class: 'btn alt', onclick: next }, '+ Add another leg'),

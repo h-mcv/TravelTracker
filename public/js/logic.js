@@ -141,6 +141,45 @@ function lateness(legs, done) {
   return planned === last ? last.delay || 0 : null;
 }
 
+/**
+ * After something went wrong: the first stretch of the plan that nothing covers yet, or null.
+ * `like` is the leg originally planned for it, and `cause` the leg whose trouble led to it.
+ */
+export function gapIn(legs) {
+  const broken = [...legs].reverse().find(l => l.status);
+  if (!broken) return null;
+  const planned = legs.filter(l => !l.rebookedFor);
+  const plan = planned.length ? planned : legs;
+  const on = legs.filter(travelled);
+  let at = on[0]?.rebookedFor ? on[0].from : plan[0].from, after = null, to = null;
+  for (const leg of on) {
+    if (!near(at, leg.from)) { to = leg.from; break; }
+    at = leg.to; after = leg.id;
+  }
+  const open = !to; // nothing still booked beyond the gap
+  const end = plan[plan.length - 1].to;
+  if (open && !near(at, end)) to = end;
+  if (!to) return null;
+  const like = plan.find(p => p.status && near(p.from, at) && (open || near(p.to, to))) || null;
+  return { from: at, to: like ? like.to : to, after, like, cause: broken.status === 'missed' ? broken.missedBy : broken.id };
+}
+
+/** Time needed to change: a flight wants longer than a train. */
+const changeTime = next => (isFlight(next) ? 45 : 10);
+
+/**
+ * If leg `id` ran `minutes` late, how would the next leg still booked look?
+ * `spare` is null when the times are not known; `safe` means there is no need to ask.
+ */
+export function onwardAfter(legs, id, minutes) {
+  const at = legs.findIndex(l => l.id === id);
+  const next = legs.slice(at + 1).find(travelled);
+  if (!next) return null;
+  const lands = arrives(legs[at]), leaves = departs(next);
+  const spare = lands === null || leaves === null ? null : leaves + (next.delay || 0) - (lands + minutes);
+  return { next, spare, safe: spare !== null && spare >= changeTime(next) };
+}
+
 export function toJourney(id, group) {
   const legs = orderLegs(group);
   const done = legs.filter(travelled);
@@ -151,11 +190,13 @@ export function toJourney(id, group) {
   // The kind of journey is that of its longest leg, so a drive to the airport does not make a flight a drive.
   const main = [...went].sort((a, b) => b.km - a.km)[0];
   const spots = went.slice(0, -1).map(l => l.to);
+  const gap = gapIn(legs);
   return {
-    id, legs, done, hop,
+    id, legs, done, hop, gap,
     mode: modeOf(main),
     date: legs[0].date,
-    from: went[0].from,
+    // Until the way round a cancelled first leg is added, the journey still starts where it was meant to.
+    from: gap && !gap.after ? legs[0].from : went[0].from,
     to: hop || went[went.length - 1].to,
     layovers: hop ? [...spots, went[went.length - 1].to] : spots,
     km: moved.reduce((s, l) => s + l.km, 0),
@@ -163,7 +204,7 @@ export function toJourney(id, group) {
     reached: done.length > 0,
     delay: legs.reduce((s, l) => s + (l.status ? 0 : l.delay || 0), 0),
     disrupted: legs.some(l => l.status || l.delay),
-    late: legs.some(l => l.status || l.delay) ? lateness(legs, done) : null,
+    late: !gap && legs.some(l => l.status || l.delay) ? lateness(legs, done) : null,
   };
 }
 
@@ -274,10 +315,16 @@ export function changeJourney(flights, change, newId) {
   } else if (change.action === 'replace') {
     if (!change.legs.length) return { error: 'Add at least one leg.' };
     if (legs.length + change.legs.length > MAX_LEGS * 2) return { error: 'That journey is full.' };
-    // The new legs go after this one and anything lost with it, before whatever is still on.
-    let spot = at + 1;
+    // The new legs fill the first uncovered stretch: after what gets you there, before whatever is still on.
+    const gap = gapIn(legs);
+    let spot = gap ? (gap.after ? legs.findIndex(l => l.id === gap.after) + 1 : 0) : at + 1;
     while (spot < legs.length && legs[spot].status) spot++;
-    legs.splice(spot, 0, ...change.legs.map(l => ({ ...l, id: newId(), rebookedFor: target.id })));
+    const added = change.legs.map(l => ({ ...l, id: newId(), rebookedFor: target.id }));
+    legs.splice(spot, 0, ...added);
+    // Arriving too late for something still booked loses it.
+    if (change.missed) {
+      for (const l of legs.slice(spot + added.length)) if (!l.status) Object.assign(l, { status: 'missed', missedBy: target.id });
+    }
   } else if (change.action === 'hop') {
     const last = legs.filter(travelled).at(-1);
     if (!last) return { error: 'That journey did not get anywhere.' };

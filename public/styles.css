@@ -331,3 +331,18 @@ select { width: 100%; min-height: 48px; background: var(--bg); border: 1px solid
 .tag.warn { border-color: #ff6b6b; color: #ff9aa4; }
 .banner.quiet { background: var(--card); color: var(--text, inherit); border: 1px solid var(--line); }
 .hud .dim.bad { color: #ff9aa4; font-weight: 800; }
+.legrow { width: 100%; }
+.legrow.off .grow { opacity: .5; text-decoration: line-through; }
+.leg-line { display: flex; align-items: center; gap: 8px; }
+.leg-line .legrow { flex: 1; min-width: 0; }
+.chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+.chips button { min-height: 48px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); font-weight: 700; }
+.chips button.on { background: var(--accent); color: var(--accent-ink); }
+.sheet .link { display: block; width: 100%; min-height: 44px; color: var(--accent); font-weight: 600; }
+.sheet .pass-actions .link { display: inline; width: auto; }
+.sheet .link.back { text-align: left; }
+.sheet .link-danger.centre { display: block; width: 100%; margin-top: 10px; }
+.sheet .body h3 { margin-top: 14px; }
+.banner.quiet small { display: block; color: var(--dim); font-weight: 600; }
+.pair > div { min-width: 0; }
+.pair input[type=time], .pair input[type=date] { padding-left: 10px; padding-right: 6px; }
