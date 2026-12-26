@@ -4,7 +4,7 @@ import { CONTINENTS, TOTAL, worldStats, matchesCountry } from './continents.js';
 import { countryCodes, toJourneys } from './logic.js';
 import { openSheet } from './sheets.js';
 import { play, flagSlide, globeSlide, counter } from './wrapped.js';
-import { whoChips, whoText } from './people.js';
+import { whoChips, whoText, uniqueTimes, hasTime, withTime, withoutTime } from './people.js';
 
 // Two opposite corners of each continent, for the map to zoom to.
 const BOUNDS = {
@@ -55,47 +55,69 @@ const toggle = (app, code) => {
   return app.saveVisited([...mine]);
 };
 
-/** Everyone tagged on a country, by hand or on a trip there. */
-function companions(app, today, code) {
-  const trips = app.flights().filter(f => f.date <= today && (f.from.cc === code || f.to.cc === code));
-  return [...new Set([...(app.social().countries[code] || []), ...trips.flatMap(f => f.with || [])])];
-}
+/** The different sets of people on tagged trips to a country. */
+const tripTimes = (app, today, code) => uniqueTimes(app.flights()
+  .filter(f => f.date <= today && f.with?.length && (f.from.cc === code || f.to.cc === code)).map(f => f.with));
+const manualTimes = (app, code) => app.social().countries[code] || [];
+const setTimes = (app, code, times) => app.saveSocial({ ...app.social(), countries: { ...app.social().countries, [code]: times } });
+const timesText = (app, today, code) => uniqueTimes([...manualTimes(app, code), ...tripTimes(app, today, code)])
+  .map(ids => whoText(app.social(), ids)).join(' · ');
 
-function countrySheet(app, today, code) {
-  const { travelled, mine } = visited(app, today);
+/** One country: who you went with each time, and adding another time. */
+function countrySheet(app, today, code, changed = () => {}) {
   const sheet = openSheet(`${flag(code)} ${countryName(code)}`);
-  const been = travelled.has(code) || mine.has(code);
-  const who = companions(app, today, code);
-  sheet.show(el('p', { class: 'note' }, travelled.has(code) ? 'Counted from your trips.' : been ? 'You added this one.' : 'Not on your map yet.'),
-    been ? el('p', { class: 'note' }, who.length ? `With ${whoText(app.social(), who)}` : 'Solo') : null,
-    el('button', { class: 'btn alt', onclick: () => { sheet.close(); openList(app, today, code); } }, 'Choose who with'),
-    travelled.has(code) ? null : el('button', { class: been ? 'btn alt' : 'btn', onclick: () => { toggle(app, code); sheet.close(); } },
-      been ? 'Remove it' : 'I have been here'));
+  const picked = new Set();
+  const draw = () => {
+    const { travelled, mine } = visited(app, today);
+    const been = travelled.has(code) || mine.has(code);
+    if (!been) {
+      return sheet.show(el('p', { class: 'note' }, 'Not on your map yet.'), el('button', { class: 'btn', onclick: () => {
+        toggle(app, code); draw(); changed();
+      } }, 'I have been here'));
+    }
+    const manual = manualTimes(app, code);
+    const time = (ids, extra) => el('div', { class: 'row' }, el('div', { class: 'grow' }, el('b', {}, whoText(app.social(), ids))), extra);
+    const chips = el('div', { class: 'who' });
+    const drawChips = () => chips.replaceChildren(...whoChips(app.social(), picked, drawChips));
+    drawChips();
+    sheet.show(el('p', { class: 'note' }, travelled.has(code) ? 'Counted from your trips.' : 'You added this one.'),
+      ...manual.map(ids => time(ids, el('button', { class: 'link-danger', onclick: () => {
+        setTimes(app, code, withoutTime(manual, ids)); draw(); changed();
+      } }, 'Remove'))),
+      ...tripTimes(app, today, code).filter(ids => !hasTime(manual, ids)).map(ids => time(ids, el('span', { class: 'dim' }, 'From a trip'))),
+      el('h3', {}, manual.length || tripTimes(app, today, code).length ? 'Another time' : 'Who with?'), chips,
+      el('button', { class: 'btn', onclick: () => {
+        setTimes(app, code, withTime(manual, [...picked])); picked.clear(); draw(); changed();
+      } }, 'Add this time'),
+      travelled.has(code) ? null : el('button', { class: 'btn danger', onclick: () => {
+        toggle(app, code);
+        if (manual.length) setTimes(app, code, []);
+        sheet.close(); changed();
+      } }, 'I have not been here'));
+  };
+  draw();
 }
 
 /** Full screen list of every country, for ticking off lots of them quickly. */
-function openList(app, today, show) {
+function openList(app, today) {
   const { travelled, mine } = visited(app, today);
   const has = c => travelled.has(c) || mine.has(c);
   const picked = new Set(); // who the next taps are for
-  const tags = code => app.social().countries[code] || [];
-  const setTags = (code, ids) => app.saveSocial({ ...app.social(), countries: { ...app.social().countries, [code]: ids } });
   const tap = code => {
-    const current = tags(code);
+    const times = manualTimes(app, code);
     if (!picked.size) {
       if (travelled.has(code)) return;
-      if (mine.has(code)) { mine.delete(code); if (current.length) setTags(code, []); }
+      if (mine.has(code)) { mine.delete(code); if (times.length) setTimes(app, code, []); }
       else mine.add(code);
     } else {
-      // Tap again to take the same people off. The tick stays.
-      const already = has(code) && [...picked].every(id => current.includes(id));
-      setTags(code, already ? current.filter(id => !picked.has(id)) : [...new Set([...current, ...picked])]);
+      // Different people make another time. Tapping with the same people takes that time off again.
+      const ids = [...picked];
+      setTimes(app, code, hasTime(times, ids) ? withoutTime(times, ids) : withTime(times, ids));
       if (has(code)) return;
       mine.add(code);
     }
     app.saveVisited([...mine]);
   };
-  const painters = [];
   const count = el('p', { class: 'note' });
   const recount = () => { count.textContent = `${plural(new Set([...travelled, ...mine]).size, 'country', 'countries')} ticked`; };
   // Rows are built once and changed in place, so the list never jumps while ticking.
@@ -104,17 +126,25 @@ function openList(app, today, show) {
       const mark = el('span', { class: 'tick' });
       const withWhom = el('small', {});
       const paint = () => {
-        const who = companions(app, today, code);
-        withWhom.textContent = has(code) && who.length ? `With ${whoText(app.social(), who)}` : '';
+        const who = has(code) ? timesText(app, today, code) : '';
+        withWhom.textContent = who && `With ${who}`;
+        if (who === 'Solo') withWhom.textContent = 'Solo';
+        another.hidden = !has(code);
         row.classList.toggle('picked', has(code));
         row.setAttribute('aria-pressed', String(has(code)));
         mark.textContent = travelled.has(code) ? 'From trips' : has(code) ? '✓' : '';
       };
       const row = el('button', { class: 'country', onclick: () => { tap(code); paint(); recount(); } },
         el('span', {}, flag(code)), el('span', { class: 'grow' }, countryName(code), withWhom), mark);
+      // The sheet can untick the country, so read the ticks again when it changes something.
+      const another = el('button', { class: 'another', 'aria-label': `Another time in ${countryName(code)}`,
+        onclick: () => countrySheet(app, today, code, () => {
+          const now = visited(app, today).mine;
+          now.has(code) ? mine.add(code) : mine.delete(code);
+          paint(); recount();
+        }) }, 'Another time');
       paint();
-      painters.push(paint);
-      return { row, code, name: countryName(code) };
+      return { row: el('div', { class: 'country-row' }, row, another), code, name: countryName(code) };
     });
     return { name: c.name, rows, node: el('section', {}, el('h3', {}, c.name), rows.map(r => r.row)) };
   });
@@ -148,9 +178,7 @@ function openList(app, today, show) {
     el('div', { class: 'tools-row' }, who, search, jumps), hint, body);
   recount();
   document.body.append(overlay);
-  const target = show ? groups.find(g => g.rows.some(r => r.code === show)) : groups.find(g => g.name === chosen);
-  if (show) target.rows.find(r => r.code === show).row.scrollIntoView({ block: 'center' });
-  else if (target) target.node.scrollIntoView({ block: 'start' });
+  if (chosen) groups.find(g => g.name === chosen).node.scrollIntoView({ block: 'start' });
 }
 
 /** What the map and the bottom panel show on the World page. */

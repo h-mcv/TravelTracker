@@ -216,7 +216,8 @@ function peopleSheet(app) {
         members.delete(p.id);
         const without = ids => ids.filter(id => id !== p.id);
         save({ people: social.people.filter(x => x.id !== p.id), groups: social.groups.map(g => ({ ...g, members: without(g.members) })),
-          countries: Object.fromEntries(Object.entries(social.countries).map(([c, ids]) => [c, without(ids)])) });
+          countries: Object.fromEntries(Object.entries(social.countries).map(([c, times]) =>
+            [c, times.filter(t => !t.includes(p.id) || t.length > 1).map(without)])) });
       })),
       el('form', { class: 'add-name', onsubmit: addPerson }, person, el('button', { type: 'submit' }, 'Add')),
       el('h3', {}, 'Groups'),

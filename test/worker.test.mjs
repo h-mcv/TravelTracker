@@ -204,7 +204,7 @@ test('people, groups and trip tags are saved, and junk is dropped', async () => 
   assert.deepEqual(made.flight.with, []);
   assert.equal((await send(`/api/flights/${made.flight.id}`, { method: 'PUT', cookie, body: { with: ['steve', '<b>'] } })).status, 200);
   const data = await (await send('/api/me', { cookie })).json();
-  assert.deepEqual(data.user.social, { people: [{ id: 'steve', name: 'Steve' }], groups: [{ id: 'fam', name: 'Fam', members: ['steve'] }], countries: { FR: ['steve'] } });
+  assert.deepEqual(data.user.social, { people: [{ id: 'steve', name: 'Steve' }], groups: [{ id: 'fam', name: 'Fam', members: ['steve'] }], countries: { FR: [['steve']] } });
   assert.deepEqual(data.flights[0].with, ['steve']);
   const stranger = session(await password('/auth/signup', 'other-who@example.com', 'long enough'));
   assert.equal((await send(`/api/flights/${made.flight.id}`, { method: 'PUT', cookie: stranger, body: { with: [] } })).status, 404);

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { distanceKm, stats, connectFlights, removeFlight, checkConnection, shiftPeriod, toJourneys, withYear } from '../public/js/logic.js';
+import { toTimes, withTime, withoutTime, hasTime } from '../public/js/people.js';
 import { CONTINENTS, TOTAL, worldStats, matchesCountry } from '../public/js/continents.js';
 
 const P = {
@@ -113,4 +114,14 @@ test('country search matches the start of a name, including other names', () => 
   assert.ok(found('holland').includes('NL'));
   assert.ok(found('saint lu').includes('LC'));
   assert.ok(found('turk').includes('TR'));
+});
+
+test('a country keeps each different set of people once, and reads the older shape', () => {
+  assert.deepEqual(toTimes(['a']), [['a']]);
+  let times = withTime(withTime([['a', 'b']], ['c']), ['b', 'a']);
+  assert.deepEqual(times, [['a', 'b'], ['c']]);
+  times = withTime(times, []);
+  assert.equal(times.length, 3);
+  assert.ok(hasTime(times, ['b', 'a']));
+  assert.deepEqual(withoutTime(times, ['b', 'a']), [['c'], []]);
 });

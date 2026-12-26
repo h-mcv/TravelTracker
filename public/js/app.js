@@ -5,7 +5,7 @@ import { Atlas, loadWorld } from './map.js';
 import { flightList, settings } from './sheets.js';
 import { addFlight } from './add.js';
 import { worldView } from './countries.js';
-import { emptySocial } from './people.js';
+import { emptySocial, toTimes } from './people.js';
 import { showFriends } from './friends.js';
 import { openReplay } from './replay.js';
 import { openWrapped } from './wrapped.js';
@@ -96,7 +96,11 @@ const app = {
     }
     apply(await app.api.deleteFlight(id));
   },
-  social: () => state.user.social || emptySocial(),
+  social() {
+    const social = state.user.social || emptySocial();
+    // A copy saved on the phone by an older version has one list of people per country.
+    return { ...social, countries: Object.fromEntries(Object.entries(social.countries).map(([c, v]) => [c, toTimes(v)])) };
+  },
   saveVisited: codes => saveProfile('visited', codes),
   saveSocial: social => saveProfile('social', social),
   async tag(ids, who) {

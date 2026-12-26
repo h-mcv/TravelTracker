@@ -40,5 +40,5 @@ export function demoData(today) {
   });
   return { user: { name: 'Demo', email: '', home: P.DUB, countLayovers: false, miles: false, visited: ['ES', 'GR', 'MA'], social: {
     people: [{ id: 'steve', name: 'Steve' }, { id: 'bob', name: 'Bob' }, { id: 'john', name: 'John' }],
-    groups: [{ id: 'fam', name: 'Fam', members: ['steve', 'bob', 'john'] }], countries: { GR: ['steve'] } } }, flights };
+    groups: [{ id: 'fam', name: 'Fam', members: ['steve', 'bob', 'john'] }], countries: { GR: [['steve']] } } }, flights };
 }

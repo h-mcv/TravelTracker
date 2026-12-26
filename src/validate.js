@@ -1,5 +1,6 @@
 // Never trust what the browser sends: rebuild each flight field by field.
 import { distanceKm, estimateTrip, MODES } from '../public/js/logic.js';
+import { toTimes, uniqueTimes } from '../public/js/people.js';
 
 const text = (v, max = 80) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const isDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) &&
@@ -33,8 +34,11 @@ export function cleanSocial(input) {
   const known = new Set(people.map(p => p.id));
   const only = ids => cleanWith(ids).filter(id => known.has(id));
   const groups = named(input?.groups, 50).map(g => ({ id: g.id, name: text(g.name, 40), members: only(g.members) }));
+  // One set of people per different time. Saved data from before had a single list of ids.
+  const times = value => uniqueTimes(toTimes(Array.isArray(value) ? value : []).slice(0, 20).map(only));
   const countries = Object.fromEntries(Object.entries(input?.countries || {}).slice(0, 300)
-    .filter(([code]) => /^[A-Z]{2}$/.test(code)).map(([code, ids]) => [code, only(ids)]).filter(([, ids]) => ids.length));
+    .filter(([code]) => /^[A-Z]{2}$/.test(code)).map(([code, value]) => [code, times(value)])
+    .filter(([, list]) => list.some(ids => ids.length)));
   return { people, groups, countries };
 }
 

@@ -16,7 +16,7 @@ function together(app, code) {
   if (!tag) return null;
   const trips = app.flights().filter(f => f.with?.includes(tag.id));
   const countries = new Set([...trips.flatMap(f => [f.from.cc, f.to.cc]),
-    ...Object.entries(app.social().countries).filter(([, ids]) => ids.includes(tag.id)).map(([c]) => c)].filter(Boolean));
+    ...Object.entries(app.social().countries).filter(([, times]) => times.some(t => t.includes(tag.id))).map(([c]) => c)].filter(Boolean));
   return { tag, trips: trips.length, countries: countries.size };
 }
 
