@@ -2,6 +2,7 @@ import { connectFlights, splitJourney, removeFlight } from '../public/js/logic.j
 import { lookupFlight, LookupError } from './aerodatabox.js';
 import { cleanFlight, cleanSocial, cleanWith, isDate } from './validate.js';
 import { readTicket, TicketError } from './gemini.js';
+import { friends } from './friends.js';
 
 const SESSION_DAYS = 180;
 const MAX_FLIGHTS = 3000;
@@ -234,6 +235,8 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
+  if (path[0] === 'friends') return friends(env, user, method, path[1], body, { json, fail, loadFlights });
+
   if (route === 'PUT social') {
     await env.DB.prepare('INSERT INTO social (user_id, data) VALUES (?1, ?2) ON CONFLICT (user_id) DO UPDATE SET data = ?2')
       .bind(user.id, JSON.stringify(cleanSocial(body))).run();
@@ -287,7 +290,9 @@ async function api(req, env, url) {
   if (route === 'DELETE account') {
     await env.DB.batch(['flights', 'sessions', 'lookups', 'passwords', 'visited', 'social']
       .map(t => env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?1`).bind(user.id))
-      .concat(env.DB.prepare('DELETE FROM users WHERE id = ?1').bind(user.id)));
+      .concat(env.DB.prepare('DELETE FROM users WHERE id = ?1').bind(user.id),
+        env.DB.prepare('DELETE FROM friend_codes WHERE user_id = ?1').bind(user.id),
+        env.DB.prepare('DELETE FROM friendships WHERE asker = ?1 OR asked = ?1').bind(user.id)));
     return json({ ok: true }, 200, { 'set-cookie': cookie(url, 'fl_session', '', 0) });
   }
 

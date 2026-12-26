@@ -209,3 +209,24 @@ test('people, groups and trip tags are saved, and junk is dropped', async () => 
   const stranger = session(await password('/auth/signup', 'other-who@example.com', 'long enough'));
   assert.equal((await send(`/api/flights/${made.flight.id}`, { method: 'PUT', cookie: stranger, body: { with: [] } })).status, 404);
 });
+
+test('friends need both sides, see totals only, and go when the account does', async () => {
+  const ann = session(await password('/auth/signup', 'ann@example.com', 'long enough'));
+  const ben = session(await password('/auth/signup', 'ben@example.com', 'long enough'));
+  const get = async cookie => (await send('/api/friends', { cookie })).json();
+  const a = (await get(ann)).me.code, b = (await get(ben)).me.code;
+  await send('/api/visited', { method: 'PUT', cookie: ben, body: { codes: ['FR', 'JP'] } });
+  assert.equal((await send('/api/friends', { method: 'POST', cookie: ann, body: { code: 'ZZZZZZZZ' } })).status, 404);
+  assert.equal((await send('/api/friends', { method: 'POST', cookie: ann, body: { code: a } })).status, 400);
+  await send('/api/friends', { method: 'POST', cookie: ann, body: { code: b.toLowerCase() } });
+  // Asking is not enough: the asker can neither see totals nor accept for the other person.
+  await send(`/api/friends/${b}`, { method: 'PUT', cookie: ann });
+  assert.equal((await get(ann)).friends.length, 0);
+  assert.equal((await get(ben)).incoming.length, 1);
+  await send(`/api/friends/${a}`, { method: 'PUT', cookie: ben });
+  const seen = await get(ann);
+  assert.equal(seen.friends[0].stats.all.countries, 2);
+  assert.ok(!JSON.stringify(seen).includes('@'));
+  await send('/api/account', { method: 'DELETE', cookie: ben });
+  assert.equal((await get(ann)).friends.length, 0);
+});

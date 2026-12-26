@@ -22,12 +22,29 @@ const visitedShapes = (world, codes) => {
 const GROUND = '#5ee0c0';
 const MAX_ZOOM = 160;
 
-// Above this zoom the flat map swaps in finer coastlines, fetched only when first needed.
-const FINE_ZOOM = 12;
+// Above this zoom the flat map draws finer coastlines. Preparing them starts well before, a few countries
+// at a time, because doing it all at once froze the app for seconds in the middle of a pinch.
+const PREPARE_ZOOM = 6, FINE_ZOOM = 12;
 let finePromise;
 const loadFine = () => (finePromise ||= fetch('data/world-10m.json').then(r => r.json())
-  .then(w => ({ shapes: feature(w, w.objects.countries).features, borders: mesh(w, w.objects.countries) }))
+  .then(w => feature(w, w.objects.countries).features)
   .catch(() => { finePromise = null; return null; }));
+
+async function prepareFine(projection, done) {
+  const shapes = await loadFine();
+  if (!shapes) return;
+  const path = geoPath(projection), bits = [];
+  let from = 0;
+  const chunk = () => {
+    const started = performance.now();
+    while (from < shapes.length && performance.now() - started < 8) {
+      const f = shapes[from++];
+      bits.push({ id: f.id, path: new Path2D(path(f) || ''), box: path.bounds(f) });
+    }
+    if (from < shapes.length) setTimeout(chunk, 16); else done(bits);
+  };
+  chunk();
+}
 
 // Flat-map routes bow towards the top of the screen, like an airline route map.
 function arc(projection, leg) {
@@ -180,14 +197,14 @@ export class Atlas {
     ctx.fillStyle = C.sea; ctx.fillRect(0, 0, w, h);
     if (this.mode === 'globe') return this.renderGlobe();
 
-    if (this.k > FINE_ZOOM && !this.fine) {
-      loadFine().then(fine => { if (fine && !this.fine) { this.fine = fine; this.paths = null; this.draw(); } });
+    const size = `${w}x${h}`;
+    if (this.k > PREPARE_ZOOM && this.fineFor !== size) {
+      this.fineFor = size; this.fine = null;
+      prepareFine(this.base, bits => { if (this.fineFor === size) { this.fine = bits; this.draw(); } });
     }
     // The flat map only ever moves and scales, so its shapes are built once per size.
-    const detailed = this.fine && this.k > FINE_ZOOM;
-    if (!this.paths || this.detailed !== !!detailed) {
-      this.detailed = !!detailed;
-      const path = geoPath(this.base), world = detailed ? { ...this.world, ...this.fine } : this.world;
+    if (!this.paths) {
+      const path = geoPath(this.base), world = this.world;
       const p = geo => new Path2D(path(geo) || '');
       this.paths = {
         grid: p(geoGraticule10()), land: p({ type: 'FeatureCollection', features: world.shapes }),
@@ -201,9 +218,21 @@ export class Atlas {
     ctx.save();
     ctx.translate(this.tx, this.ty); ctx.scale(k, k);
     ctx.strokeStyle = C.grid; ctx.lineWidth = .6 / k; ctx.stroke(paths.grid);
-    ctx.fillStyle = C.land; ctx.fill(paths.land);
-    ctx.fillStyle = this.data.view ? C.been : C.visited; ctx.fill(paths.visited);
-    ctx.strokeStyle = C.border; ctx.lineWidth = .6 / k; ctx.stroke(paths.borders);
+    const visitedColour = this.data.view ? C.been : C.visited;
+    ctx.strokeStyle = C.border; ctx.lineWidth = .6 / k;
+    if (this.fine && this.fineFor === size && k > FINE_ZOOM) {
+      const ids = new Set(this.data.countries.map(c => this.world.iso[c]));
+      for (const { id, path, box: [[x0, y0], [x1, y1]] } of this.fine) {
+        // Only the countries on screen, which keeps each frame quick.
+        if (x1 * k + this.tx < 0 || x0 * k + this.tx > w || y1 * k + this.ty < 0 || y0 * k + this.ty > h) continue;
+        ctx.fillStyle = ids.has(id) ? visitedColour : C.land; ctx.fill(path);
+        ctx.stroke(path);
+      }
+    } else {
+      ctx.fillStyle = C.land; ctx.fill(paths.land);
+      ctx.fillStyle = visitedColour; ctx.fill(paths.visited);
+      ctx.stroke(paths.borders);
+    }
     ctx.lineCap = 'round';
     ctx.strokeStyle = C.route; ctx.lineWidth = 1.6 / k;
     for (const r of paths.routes) ctx.stroke(r);

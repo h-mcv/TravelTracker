@@ -6,6 +6,7 @@ import { flightList, settings } from './sheets.js';
 import { addFlight } from './add.js';
 import { worldView } from './countries.js';
 import { emptySocial } from './people.js';
+import { showFriends } from './friends.js';
 import { openReplay } from './replay.js';
 import { openWrapped } from './wrapped.js';
 
@@ -137,18 +138,28 @@ function build() {
   const canvas = el('canvas', { 'aria-label': 'Map of your flights' });
   const globe = el('button', { class: 'chip', onclick: () => { atlas.toggle(); globe.textContent = atlas.mode === 'flat' ? 'Globe' : 'Flat map'; } }, 'Globe');
   const panel = el('div', { class: 'panel' });
-  const pages = el('div', { class: 'seg pages' }, [['travel', 'Travel'], ['world', 'World']].map(([view, name]) =>
+  const pages = el('div', { class: 'seg pages' }, [['travel', 'Travel'], ['world', 'World'], ['friends', 'Friends']].map(([view, name]) =>
     el('button', { class: state.view === view ? 'on' : '', onclick: e => {
       state.view = view;
       for (const b of pages.children) b.classList.toggle('on', b === e.currentTarget);
-      refresh();
+      showPage();
     } }, name)));
+  const friendsPage = el('div', { class: 'friends', hidden: state.view !== 'friends' });
+  const showPage = () => {
+    const social = state.view === 'friends';
+    friendsPage.hidden = !social;
+    globe.hidden = social;
+    if (social) showFriends(app, friendsPage);
+    else refresh();
+  };
   root.replaceChildren(
+    friendsPage,
     el('div', { class: 'map' }, canvas, el('div', { class: 'topbar' },
       pages,
-      el('div', { class: 'tools' }, globe, el('button', { class: 'chip', onclick: () => settings(app) }, 'Settings')))),
+      el('div', { class: 'tools' }, globe, el('button', { class: 'chip', 'aria-label': 'Settings', onclick: () => settings(app) }, '⚙️')))),
     panel);
   ui = { panel, canvas };
+  if (state.view === 'friends') showPage();
 }
 
 /** Which finished month or year is waiting to be looked at? */
@@ -167,7 +178,7 @@ function showWrapped(period) {
 }
 
 function refresh() {
-  if (!ui) return;
+  if (!ui || state.view === 'friends') return;
   const { period, user } = state;
   if (state.view === 'world') {
     const world = worldView(app, today, refresh);

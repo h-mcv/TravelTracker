@@ -287,3 +287,22 @@ canvas.globe { height: min(46vh, 380px); cursor: grab; }
 .add-name button { flex: none; padding: 0 16px; border-radius: 12px; background: var(--card); color: var(--accent); font-weight: 700; }
 .list > .note { margin: 8px 16px 0; }
 .country small { display: block; color: var(--dim); font-size: 12px; }
+
+/* ---- friends ---- */
+.topbar { z-index: 6; }
+.pages button { min-width: 0; padding: 6px 13px; }
+.friends { position: absolute; inset: 0; z-index: 5; background: var(--bg); overflow-y: auto; -webkit-overflow-scrolling: touch;
+  padding: calc(env(safe-area-inset-top) + 64px) 16px calc(env(safe-area-inset-bottom) + 30px); }
+.friends[hidden] { display: none; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 2px 14px 14px; margin-bottom: 8px; }
+.code { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
+.code small { display: block; color: var(--dim); }
+.code b { font-size: 24px; letter-spacing: .12em; user-select: text; -webkit-user-select: text; }
+.chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.friends .chips { margin: 8px -16px 0; padding: 0 16px; }
+.friends .chips button { background: var(--panel); }
+.friends .chips button.on { background: var(--card); }
+.rank .place { width: 28px; text-align: center; font-size: 20px; }
+.rank i { display: block; height: 6px; margin-top: 6px; border-radius: 3px; background: rgba(255,255,255,.12); overflow: hidden; }
+.rank u { display: block; height: 100%; background: var(--accent); }
+select { width: 100%; min-height: 48px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 13px; }

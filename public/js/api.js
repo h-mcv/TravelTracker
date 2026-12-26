@@ -29,6 +29,11 @@ export const remote = {
   visited: codes => call('PUT', '/api/visited', { codes }),
   social: data => call('PUT', '/api/social', data),
   tagTrip: (id, ids) => call('PUT', `/api/flights/${id}`, { with: ids }),
+  friends: () => call('GET', '/api/friends'),
+  addFriend: code => call('POST', '/api/friends', { code }),
+  acceptFriend: code => call('PUT', `/api/friends/${code}`),
+  removeFriend: code => call('DELETE', `/api/friends/${code}`),
+  setNickname: name => call('PUT', '/api/friends', { name }),
   logout: () => call('POST', '/auth/logout'),
   deleteAccount: () => call('DELETE', '/api/account'),
 };
@@ -61,6 +66,15 @@ export function demo(today) {
     visited: async codes => { data.user.visited = codes; },
     social: async s => { data.user.social = s; },
     tagTrip: async (id, ids) => { data.flights = data.flights.map(f => f.id === id ? { ...f, with: ids } : f); },
+    friends: async () => {
+      const of = (countries, flights, km, hours) => ({ countries, flights, km, hours, trips: flights + 2, continents: 3 });
+      return { me: { code: 'DEMO2345', name: 'Demo', stats: { year: of(9, 12, 46508, 85), all: of(12, 16, 52000, 96) } },
+        friends: [{ code: 'STEVE234', name: 'Steve', stats: { year: of(5, 8, 12000, 22), all: of(21, 60, 140000, 250) } },
+          { code: 'AOXFE234', name: 'Aoife', stats: { year: of(11, 6, 30000, 48), all: of(18, 25, 70000, 120) } }],
+        incoming: [], outgoing: [] };
+    },
+    addFriend: async () => { throw new Error('Adding friends is switched off in the demo.'); },
+    acceptFriend: async () => {}, removeFriend: async () => {}, setNickname: async () => {},
     logout: async () => {},
     deleteAccount: async () => {},
   };

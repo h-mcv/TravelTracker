@@ -27,7 +27,9 @@ export const cleanWith = v => [...new Set(Array.isArray(v) ? v : [])].filter(tag
 export function cleanSocial(input) {
   const named = (list, max) => (Array.isArray(list) ? list : []).slice(0, max)
     .filter(x => x && tagId(x.id) && text(x.name, 40));
-  const people = named(input?.people, 100).map(p => ({ id: p.id, name: text(p.name, 40) }));
+  // `friend` is the friend code of the account this tag stands for.
+  const people = named(input?.people, 100).map(p => ({ id: p.id, name: text(p.name, 40),
+    ...(/^[A-HJ-NP-Z2-9]{8}$/.test(p.friend) ? { friend: p.friend } : {}) }));
   const known = new Set(people.map(p => p.id));
   const only = ids => cleanWith(ids).filter(id => known.has(id));
   const groups = named(input?.groups, 50).map(g => ({ id: g.id, name: text(g.name, 40), members: only(g.members) }));

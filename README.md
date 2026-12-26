@@ -37,6 +37,7 @@ After changing any code, run `npm run deploy`.
   tier may use what is sent to improve its products, and tickets show names and booking codes.
 - **Other transport:** distances and times for drives, buses, trains and ferries are estimates.
 - **Who with:** add people and groups in Settings, then tag trips and countries. No tags means solo.
+- **Friends:** swap friend codes on the Friends page to get leaderboards. Friends see totals only.
 - **Offline:** the app and your trips are kept on the phone. Trips typed in offline sync later.
 - **Set the allowed emails** during setup, or anyone who finds the address can use your allowance.
 - **Free plan terms:** non-commercial use, with a visible credit to AeroDataBox (already in the app).

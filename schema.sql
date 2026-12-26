@@ -43,3 +43,14 @@ CREATE TABLE IF NOT EXISTS social (
   user_id TEXT PRIMARY KEY,
   data TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS friend_codes (
+  user_id TEXT PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  nickname TEXT
+);
+CREATE TABLE IF NOT EXISTS friendships (
+  asker TEXT NOT NULL,
+  asked TEXT NOT NULL,
+  status TEXT NOT NULL,
+  PRIMARY KEY (asker, asked)
+);
