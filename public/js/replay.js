@@ -7,6 +7,16 @@ const smooth = t => t * t * (3 - 2 * t);
 const flyTime = km => Math.max(1.6, Math.min(4.5, 1.4 + km / 3000));
 const zoomFor = km => Math.max(1.1, Math.min(4.5, 3600 / (km + 400)));
 
+// A plane seen from above, nose pointing right: one side is listed and mirrored for the other.
+const WING = [[17, 0], [15, -2], [5, -2.5], [-3, -15], [-7, -15], [-3, -2.5], [-10, -2], [-14, -7], [-16.5, -7], [-14.5, 0]];
+function drawPlane(ctx) {
+  ctx.beginPath();
+  for (const [x, y] of WING) ctx.lineTo(x, y);
+  for (const [x, y] of WING.slice(1, -1).reverse()) ctx.lineTo(x, -y);
+  ctx.closePath();
+  ctx.lineJoin = 'round';
+}
+
 export async function openReplay(app, s, label) {
   const world = await loadWorld();
   const { home, miles, countLayovers } = app.user();
@@ -98,7 +108,7 @@ export async function openReplay(app, s, label) {
     const here = projection(plane);
     const a = projection(seg.path(Math.max(0, progress - 0.01))), b = projection(seg.path(Math.min(1, progress + 0.01)));
     ctx.save(); ctx.translate(here[0], here[1]); ctx.rotate(Math.atan2(b[1] - a[1], b[0] - a[0]));
-    ctx.beginPath(); ctx.moveTo(13, 0); ctx.lineTo(-9, -8); ctx.lineTo(-4, 0); ctx.lineTo(-9, 8); ctx.closePath();
+    drawPlane(ctx);
     ctx.fillStyle = '#ffb547'; ctx.strokeStyle = '#20140a'; ctx.lineWidth = 1.5; ctx.fill(); ctx.stroke(); ctx.restore();
 
     date.textContent = longDate(seg.leg.date);
