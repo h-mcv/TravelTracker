@@ -5,20 +5,29 @@ const C = { sea: '#0d1428', land: '#1d2744', border: '#35436d', visited: '#3d5a9
 
 let worldPromise;
 export function loadWorld() {
-  worldPromise ||= Promise.all(['data/world.json', 'data/world-small.json', 'data/iso.json']
-    .map(u => fetch(u).then(r => r.json()))).then(([big, small, iso]) => ({
-      iso,
-      big: { shapes: feature(big, big.objects.countries).features, borders: mesh(big, big.objects.countries) },
-      small: { shapes: feature(small, small.objects.countries).features, borders: mesh(small, small.objects.countries) },
+  worldPromise ||= Promise.all(['data/world.json', 'data/iso.json']
+    .map(u => fetch(u).then(r => r.json()))).then(([world, iso]) => ({
+      iso, shapes: feature(world, world.objects.countries).features, borders: mesh(world, world.objects.countries),
     }));
   return worldPromise;
 }
 
 const line = l => ({ type: 'LineString', coordinates: [[l.from.lon, l.from.lat], [l.to.lon, l.to.lat]] });
-const visitedShapes = (world, set, codes) => {
+const visitedShapes = (world, codes) => {
   const ids = new Set(codes.map(c => world.iso[c]).filter(Boolean));
-  return { type: 'FeatureCollection', features: set.shapes.filter(f => ids.has(f.id)) };
+  return { type: 'FeatureCollection', features: world.shapes.filter(f => ids.has(f.id)) };
 };
+
+// Flat-map routes bow towards the top of the screen, like an airline route map.
+function arc(projection, leg) {
+  // Across the date line an arc would cross the whole map, so keep the true path, which wraps round.
+  if (Math.abs(leg.to.lon - leg.from.lon) > 180) return geoPath(projection)(line(leg)) || '';
+  let a = projection([leg.from.lon, leg.from.lat]), b = projection([leg.to.lon, leg.to.lat]);
+  if (a[0] > b[0]) [a, b] = [b, a]; // there and back share one arc
+  const bend = .4;
+  const x = (a[0] + b[0]) / 2 + (b[1] - a[1]) * bend, y = (a[1] + b[1]) / 2 - (b[0] - a[0]) * bend;
+  return `M${a}Q${x},${y} ${b}`;
+}
 
 function setup(canvas) {
   const ratio = Math.min(window.devicePixelRatio || 1, 3);
@@ -128,12 +137,13 @@ export class Atlas {
 
     // The flat map only ever moves and scales, so its shapes are built once per size.
     if (!this.paths) {
-      const path = geoPath(this.base), set = this.world.big;
+      const path = geoPath(this.base), world = this.world;
       const p = geo => new Path2D(path(geo) || '');
       this.paths = {
-        grid: p(geoGraticule10()), land: p({ type: 'FeatureCollection', features: set.shapes }),
-        visited: p(visitedShapes(this.world, set, this.data.countries)), borders: p(set.borders),
-        routes: this.data.legs.map(l => p(line(l))), future: this.data.future.map(l => p(line(l))),
+        grid: p(geoGraticule10()), land: p({ type: 'FeatureCollection', features: world.shapes }),
+        visited: p(visitedShapes(world, this.data.countries)), borders: p(world.borders),
+        routes: this.data.legs.map(l => new Path2D(arc(this.base, l))),
+        future: this.data.future.map(l => new Path2D(arc(this.base, l))),
       };
     }
     const { paths, k } = this;
@@ -158,7 +168,7 @@ export class Atlas {
   renderGlobe() {
     const { ctx, w, h } = this;
     const projection = geoOrthographic().rotate(this.rotate).scale(this.radius()).translate([w / 2, h / 2]).clipAngle(90);
-    drawGlobe(ctx, projection, this.world, this.pointers.size ? this.world.small : this.world.big, this.data.countries);
+    drawGlobe(ctx, projection, this.world, this.data.countries);
     const path = geoPath(projection, ctx);
     ctx.lineWidth = 1.8; ctx.lineCap = 'round';
     for (const [legs, colour, dash] of [[this.data.legs, C.route, []], [this.data.future, C.future, [5, 4]]]) {
@@ -201,13 +211,13 @@ export function isVisible(projection, p) {
   return Math.sin(lat0) * Math.sin(lat) + Math.cos(lat0) * Math.cos(lat) * Math.cos(lon - lon0) > 0;
 }
 
-export function drawGlobe(ctx, projection, world, set, countries) {
+export function drawGlobe(ctx, projection, world, countries) {
   const path = geoPath(projection, ctx);
   ctx.beginPath(); path({ type: 'Sphere' }); ctx.fillStyle = '#111a33'; ctx.fill();
   ctx.strokeStyle = '#3a4a7a'; ctx.lineWidth = 1; ctx.stroke();
-  ctx.beginPath(); path({ type: 'FeatureCollection', features: set.shapes }); ctx.fillStyle = C.land; ctx.fill();
-  ctx.beginPath(); path(visitedShapes(world, set, countries)); ctx.fillStyle = C.visited; ctx.fill();
-  ctx.beginPath(); path(set.borders); ctx.strokeStyle = C.border; ctx.lineWidth = .6; ctx.stroke();
+  ctx.beginPath(); path({ type: 'FeatureCollection', features: world.shapes }); ctx.fillStyle = C.land; ctx.fill();
+  ctx.beginPath(); path(visitedShapes(world, countries)); ctx.fillStyle = C.visited; ctx.fill();
+  ctx.beginPath(); path(world.borders); ctx.strokeStyle = C.border; ctx.lineWidth = .6; ctx.stroke();
 }
 
 export { geoInterpolate, geoOrthographic, geoPath, setup, line, dot };

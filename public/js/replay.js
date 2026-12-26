@@ -77,7 +77,7 @@ export async function openReplay(app, s, label) {
     const countries = [...new Set(points.map(p => p.cc).filter(Boolean))];
 
     ctx.clearRect(0, 0, w, h);
-    drawGlobe(ctx, projection, world, zoom > 2.4 ? world.big : world.small, countries);
+    drawGlobe(ctx, projection, world, countries);
     const path = geoPath(projection, ctx);
     ctx.lineCap = 'round';
     ctx.strokeStyle = 'rgba(255,181,71,.55)'; ctx.lineWidth = 1.6;
