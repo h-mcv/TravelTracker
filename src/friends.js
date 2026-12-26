@@ -24,7 +24,7 @@ async function totals(env, user, loadFlights) {
     return { flights: s.flights, trips: s.trips, km: s.km, hours: Math.round(s.min / 60), countries: s.countries.length };
   };
   const all = sum({ type: 'all', key: '' });
-  const travelled = countryCodes(toJourneys(flights.filter(f => f.date <= today)), options.countLayovers);
+  const travelled = countryCodes(toJourneys(flights).filter(j => j.date <= today), options.countLayovers);
   const world = worldStats([...travelled, ...ticked]);
   return { year: sum({ type: 'year', key: today.slice(0, 4) }), all: { ...all, countries: world.countries, continents: world.seen } };
 }

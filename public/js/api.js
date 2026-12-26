@@ -1,4 +1,4 @@
-import { connectFlights, splitJourney, removeFlight, distanceKm, estimateTrip } from './logic.js';
+import { connectFlights, splitJourney, removeFlight, changeJourney, distanceKm, estimateTrip } from './logic.js';
 import { demoData } from './demo.js';
 
 async function call(method, path, body) {
@@ -18,7 +18,7 @@ export const remote = {
   demo: false,
   me: () => call('GET', '/api/me'),
   lookup: (number, date) => call('POST', '/api/lookup', { number, date }),
-  addFlight: flight => call('POST', '/api/flights', { flight }),
+  change: change => call('POST', '/api/changes', change),
   deleteFlight: id => call('DELETE', `/api/flights/${id}`),
   connect: flightIds => call('POST', '/api/journeys', { flightIds }),
   disconnect: id => call('DELETE', `/api/journeys/${id}`),
@@ -47,11 +47,16 @@ export function demo(today) {
     demo: true,
     me: async () => ({ user: data.user, ...flights() }),
     lookup: async () => { throw new Error('Flight lookup is switched off in the demo. Enter it by hand to try it.'); },
-    addFlight: async flight => {
-      const guess = estimateTrip(flight.mode || 'flight', distanceKm(flight.from, flight.to));
-      const full = { ...flight, km: guess.km, min: flight.min || guess.min, id: `new${next++}`, journeyId: null };
-      data.flights.push(full);
-      return { flight: full };
+    change: async change => {
+      const filled = leg => {
+        const guess = estimateTrip(leg.mode || 'flight', distanceKm(leg.from, leg.to));
+        return { ...leg, km: guess.km, min: leg.min || guess.min };
+      };
+      const result = changeJourney(data.flights, change.legs ? { ...change, legs: change.legs.map(filled) } : change,
+        () => `new${next++}`);
+      if (result.error) throw Object.assign(new Error(result.error), { status: result.status || 400 });
+      data.flights = result.flights;
+      return flights();
     },
     deleteFlight: async id => { data.flights = removeFlight(data.flights, id); return flights(); },
     connect: async ids => {

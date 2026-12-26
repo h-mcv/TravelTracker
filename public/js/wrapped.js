@@ -137,7 +137,7 @@ export function slides(s, period, { miles, today, home }) {
   const hours = Math.round(s.min / 60);
   const top = (label, item, text) => item && slide(label, el('div', { class: 'emblem' }, '✈'), el('h2', { class: 'xl' }, text(item)),
     el('p', {}, plural(item.count, 'time', 'times')));
-  const mixed = s.trips > s.flights;
+  const mixed = s.modes.some(m => m.key !== 'flight');
   const journey = (label, j) => slide(label, el('div', { class: 'hop' }, el('b', {}, short(j.from)),
     el('span', {}, el('i', {}, MODES[modeOf(j.legs[0])].icon)), el('b', {}, short(j.to))),
     el('h2', {}, `${j.from.city} to ${j.to.city}`), el('p', {}, `${distance(j.km, miles)} · ${longDate(j.date)}`));

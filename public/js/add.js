@@ -1,10 +1,11 @@
-// The add screen: flights by number, drives, trains and ferries by place, or any of them from a ticket.
-import { el, localDay, longDate } from './dom.js';
+// The add screen. A journey is built leg by leg: flights by number, drives, trains and ferries by place,
+// or any of them from a ticket. The same screen adds the new legs after a delay or cancellation.
+import { el, localDay, longDate, flag, countryName } from './dom.js';
 import { loadAirports, searchAirports, completeAirport } from './airports.js';
-import { searchPlaces, placesAt } from './places.js';
+import { searchPlaces } from './places.js';
 import { whoPicker } from './people.js';
-import { openSheet, busy, boardingPass, airportPicker, hereButton, credit } from './sheets.js';
-import { connectionCandidates, checkConnection, distanceKm, estimateTrip, isFlight, label, modeOf, withYear, MODES } from './logic.js';
+import { openSheet, busy, boardingPass, airportPicker, placePicker, credit } from './sheets.js';
+import { connectionCandidates, checkConnection, arrives, distanceKm, estimateTrip, isFlight, modeOf, withYear, MODES } from './logic.js';
 
 const TABS = [['flight', '✈️', 'Flight'], ['car', '🚗', 'Drive'], ['train', '🚆', 'Train'], ['ferry', '⛴️', 'Ferry']];
 const tidy = v => v.toUpperCase().replace(/\s+/g, '');
@@ -14,35 +15,6 @@ const minutesBetween = (a, b) => {
   return Math.abs(m(a) - m(b));
 };
 const clockTime = t => (/^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : null);
-
-/** A search box for any town, station or port. */
-function placePicker(name, initial, mode, onPick) {
-  const input = el('input', { type: 'search', placeholder: 'Town, station or port', autocomplete: 'off', autocorrect: 'off',
-    value: initial ? label(initial) : '' });
-  const options = el('div', { class: 'options' });
-  let timer, latest = 0;
-  const show = found => options.replaceChildren(...found.map(p => el('button', { type: 'button', onclick: () => {
-    input.value = p.name; options.replaceChildren(); onPick(p);
-  } }, p.name, el('small', {}, p.detail))));
-  input.addEventListener('input', () => {
-    onPick(null);
-    clearTimeout(timer);
-    const turn = ++latest;
-    timer = setTimeout(async () => {
-      try {
-        const found = await searchPlaces(input.value);
-        if (turn !== latest) return;
-        show(found);
-      } catch {
-        options.replaceChildren(el('p', { class: 'note' }, 'Place search needs a connection.'));
-      }
-    }, 350);
-  });
-  return el('div', {}, el('label', {}, name), input,
-    ...hereButton(here => placesAt(here, mode), found => {
-      clearTimeout(timer); latest++; onPick(null); input.value = ''; show(found);
-    }), options);
-}
 
 /** Shrink a photo before sending it, which also turns iPhone HEIC photos into JPEG. */
 async function prepare(file) {
@@ -72,20 +44,42 @@ async function prepare(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-export function addFlight(app) {
-  const sheet = openSheet('Add a trip');
-  // `more` holds the later flights of a connection; `found` saves repeat lookups, which cost allowance.
-  const draft = { who: [], tab: 'flight', number: '', date: localDay(), more: [], road: 'car', from: null, to: null, operator: '' };
+/** `replace` is the saved leg that went wrong, when what is being added is the way onwards from it. */
+export function addFlight(app, { replace = null, done } = {}) {
+  const sheet = openSheet(replace ? 'Your new route' : 'Add a journey');
+  // `legs` is the journey so far; `more` holds the later flights of a connection; `found` saves repeat lookups, which cost allowance.
+  const draft = { legs: [], hop: null, who: replace?.with || [], tab: 'flight', number: '', date: replace?.date || localDay(), more: [],
+    road: 'car', from: null, to: null, operator: '', depLocal: '', arrLocal: '' };
   const found = new Map();
   const textInput = (value, placeholder, caps) => el('input', { type: 'text', placeholder, autocomplete: 'off', autocorrect: 'off',
     autocapitalize: caps ? 'characters' : 'words', value });
 
+  /** Where the next leg most likely starts: where the last one ended, or where you are stuck. */
+  const standing = () => {
+    const last = draft.legs.at(-1)?.trip;
+    if (last) return last.to;
+    if (!replace) return null;
+    return replace.status === 'missed' || !replace.status ? replace.to : replace.from;
+  };
+  const asPlace = p => p && { iata: '', name: p.name, city: p.city, cc: p.cc, lat: p.lat, lon: p.lon };
+
+  /** Clear the form for another leg, starting where the last one finished. */
+  const next = () => {
+    const last = draft.legs.at(-1)?.trip;
+    if (last) {
+      const landed = arrives(last);
+      draft.date = landed === null ? last.date : new Date(landed * 6e4).toISOString().slice(0, 10);
+    }
+    Object.assign(draft, { number: '', more: [], from: asPlace(standing()), to: null, operator: '', depLocal: '', arrLocal: '' });
+    ask();
+  };
+
   const ask = () => {
-    sheet.title('Add a trip');
+    sheet.title(draft.legs.length ? 'Add the next leg' : replace ? 'Your new route' : 'Add a journey');
     const tabs = el('div', { class: 'seg tabs' }, TABS.map(([key, icon, name]) => el('button', { type: 'button',
       class: draft.tab === key ? 'on' : '', onclick: () => {
         if (draft.tab === key) return;
-        Object.assign(draft, { tab: key, from: null, to: null, operator: '' }); ask();
+        Object.assign(draft, { tab: key, from: asPlace(standing()), to: null, operator: '' }); ask();
       } }, el('span', {}, icon), name)));
     const scanError = el('p', { class: 'error' });
     const file = el('input', { type: 'file', accept: 'image/*,application/pdf', hidden: true });
@@ -96,7 +90,9 @@ export function addFlight(app) {
       busy(scanButton, scanError, () => scan(file.files[0]))
         .finally(() => { scanButton.textContent = '📷 Upload a ticket or boarding pass'; file.value = ''; });
     });
-    sheet.show(tabs, scanButton, file, scanError, el('p', { class: 'or' }, 'or type it in'),
+    sheet.show(draft.legs.length ? el('button', { type: 'button', class: 'btn alt', onclick: review }, '‹ Back to your journey') : null,
+      replace && !draft.legs.length ? el('p', { class: 'note' }, 'Add how you are getting there now, one leg at a time. The old plan is kept, to work out how much later you arrive.') : null,
+      tabs, scanButton, file, scanError, el('p', { class: 'or' }, 'or type it in'),
       ...(draft.tab === 'flight' ? flightForm() : groundForm()));
   };
 
@@ -143,8 +139,8 @@ export function addFlight(app) {
           }
           legs.push(matches);
         }
-        if (legs.length > 1) return confirmMany(combine(legs).map(trip => ({ trip })));
-        if (legs[0].length === 1) confirm(legs[0][0], ask); else choose(legs[0]);
+        if (legs.length > 1) return include(combine(legs).map(trip => ({ trip })));
+        if (legs[0].length === 1) include([{ trip: legs[0][0] }]); else choose(legs[0]);
       });
     };
     const addLeg = draft.more.length < 2 ? el('button', { type: 'button', class: 'btn alt', onclick: () => {
@@ -193,7 +189,7 @@ export function addFlight(app) {
   const choose = options => {
     sheet.title('Which one?');
     sheet.show(el('p', { class: 'note' }, 'That number flew more than one route that day.'),
-      ...options.map(f => el('button', { class: 'row', onclick: () => confirm(f, () => choose(options)) },
+      ...options.map(f => el('button', { class: 'row', onclick: () => include([{ trip: f }]) },
         el('div', { class: 'grow' }, el('b', {}, `${f.from.iata} → ${f.to.iata}`),
           el('small', {}, `${f.from.city} to ${f.to.city} ${f.depLocal || ''}`)))),
       el('button', { class: 'btn alt', onclick: ask }, 'Back'));
@@ -201,27 +197,35 @@ export function addFlight(app) {
 
   const byHand = (prefill = {}, message) => {
     sheet.title('Enter by hand');
-    let from = prefill.from || null, to = prefill.to || null;
+    let from = prefill.from || (standing()?.iata ? standing() : null), to = prefill.to || null;
     const typed = prefill.number ?? draft.number;
     const number = textInput(typed, 'Optional', true);
     const date = el('input', { type: 'date', value: prefill.date || draft.date });
     const known = app.flights().find(f => isFlight(f) && f.airline && typed && f.number.slice(0, 2) === typed.slice(0, 2));
     const airline = textInput(prefill.airline || known?.airline || '', 'Optional');
+    const times = timeInputs(prefill.depLocal, prefill.arrLocal);
     const error = el('p', { class: 'error' });
-    const next = () => {
+    const add = () => {
       const day = date.value;
       if (!from || !to || !day) { error.textContent = 'Pick a date and both airports from the list.'; return; }
       if (from.iata === to.iata) { error.textContent = 'The two airports are the same.'; return; }
       const guess = estimateTrip('flight', distanceKm(from, to));
-      confirm({ mode: 'flight', number: tidy(number.value), date: day, from, to, airline: airline.value.trim(), aircraft: '', reg: '',
-        depLocal: prefill.depLocal || null, arrLocal: prefill.arrLocal || null, depUtc: null, arrUtc: null, ...guess,
-        minEstimated: true, source: prefill.source || 'manual' },
-      () => byHand({ ...prefill, from, to, date: day, number: tidy(number.value), airline: airline.value }, message));
+      include([{ trip: { mode: 'flight', number: tidy(number.value), date: day, from, to, airline: airline.value.trim(), aircraft: '', reg: '',
+        ...times.read(), depUtc: null, arrUtc: null, ...guess, minEstimated: true, source: prefill.source || 'manual' } }]);
     };
     sheet.show(message ? el('p', { class: 'note' }, message) : null,
       airportPicker('From', from, a => { from = a; }), airportPicker('To', to, a => { to = a; }),
-      el('label', {}, 'Date of departure'), date, el('label', {}, 'Flight number'), number, el('label', {}, 'Airline'), airline, error,
-      el('button', { class: 'btn', onclick: next }, 'Continue'), el('button', { class: 'btn alt', onclick: ask }, 'Back'));
+      el('label', {}, 'Date of departure'), date, times.node, el('label', {}, 'Flight number'), number, el('label', {}, 'Airline'), airline, error,
+      el('button', { class: 'btn', onclick: add }, 'Add this flight'), el('button', { class: 'btn alt', onclick: ask }, 'Back'));
+  };
+
+  /** Optional clock times, which are what waits between legs are worked out from. */
+  const timeInputs = (dep, arr) => {
+    const a = el('input', { type: 'time', value: dep || '', 'aria-label': 'Leaves at' });
+    const b = el('input', { type: 'time', value: arr || '', 'aria-label': 'Arrives at' });
+    return { read: () => ({ depLocal: clockTime(a.value), arrLocal: clockTime(b.value) }),
+      node: el('div', {}, el('div', { class: 'pair' }, el('div', {}, el('label', {}, 'Leaves'), a), el('div', {}, el('label', {}, 'Arrives'), b)),
+        el('p', { class: 'note' }, 'Times are optional. They let waiting time and lateness be counted.')) };
   };
 
   // ------------------------------------------------------------ drives, buses, trains, ferries
@@ -247,17 +251,21 @@ export function addFlight(app) {
       el('button', { type: 'button', class: draft.road === key ? 'on' : '', onclick: () => { keep(); draft.road = key; ask(); } }, name))) : null;
     const date = el('input', { type: 'date', value: draft.date });
     const operator = mode === 'car' ? null : textInput(draft.operator, 'Optional');
-    const keep = () => { draft.date = date.value; draft.operator = operator?.value.trim() || ''; };
+    const times = timeInputs(draft.depLocal, draft.arrLocal);
+    const keep = () => {
+      draft.date = date.value; draft.operator = operator?.value.trim() || '';
+      const t = times.read(); draft.depLocal = t.depLocal || ''; draft.arrLocal = t.arrLocal || '';
+    };
     const error = el('p', { class: 'error' });
-    const next = () => {
+    const add = () => {
       keep();
       if (!draft.from || !draft.to || !draft.date) { error.textContent = 'Pick a date, and a start and end from the list.'; return; }
       if (distanceKm(draft.from, draft.to) < 0.3) { error.textContent = 'The start and end are the same place.'; return; }
-      confirm(groundTrip({ mode, from: draft.from, to: draft.to, date: draft.date, airline: draft.operator }), ask);
+      include([{ trip: groundTrip({ mode, from: draft.from, to: draft.to, date: draft.date, airline: draft.operator, ...times.read() }) }]);
     };
     return [choice, placePicker('From', draft.from, mode, p => { draft.from = p; }), placePicker('To', draft.to, mode, p => { draft.to = p; }),
-      el('label', {}, 'Date'), date, operator && el('label', {}, 'Operator'), operator, error,
-      el('button', { class: 'btn', onclick: next }, 'Continue'),
+      el('label', {}, 'Date'), date, times.node, operator && el('label', {}, 'Operator'), operator, error,
+      el('button', { class: 'btn', onclick: add }, 'Add this leg'),
       el('p', { class: 'note' }, 'Place search by Photon, © OpenStreetMap contributors.')];
   };
 
@@ -266,7 +274,8 @@ export function addFlight(app) {
     if (isFlight(trip)) return byHand(trip, message);
     const mode = modeOf(trip);
     Object.assign(draft, { tab: mode === 'bus' ? 'car' : mode, road: mode === 'bus' ? 'bus' : 'car',
-      from: trip.from, to: trip.to, date: trip.date || draft.date, operator: trip.airline || '' });
+      from: trip.from, to: trip.to, date: trip.date || draft.date, operator: trip.airline || '',
+      depLocal: trip.depLocal || '', arrLocal: trip.arrLocal || '' });
     ask();
     if (message) sheet.body.prepend(el('p', { class: 'note' }, message));
   };
@@ -284,8 +293,7 @@ export function addFlight(app) {
     }
     if (!items.length) return edit(unread[0].partial, 'Only part of the ticket could be read. Fill in the rest.');
     const skipped = unread.length ? `${unread.length} part of the ticket could not be read, so add it separately.` : null;
-    if (items.length === 1 && !unread.length) return confirm(items[0].trip, ask, items[0].notes);
-    confirmMany(items, skipped);
+    include(items, skipped);
   }
 
   async function fromTicket(leg) {
@@ -338,42 +346,58 @@ export function addFlight(app) {
 
   const noteList = notes => (notes || []).map(n => el('p', { class: n.startsWith('✓') ? 'note good' : 'note' }, n));
 
-  /** Reuse a trip that is already saved, so a half-finished add can be tried again. */
-  const who = () => whoPicker(app, draft.who, ids => { draft.who = ids; });
-
-  const save = async trip => app.flights().find(f => f.date === trip.date && modeOf(f) === modeOf(trip) && f.number === trip.number &&
-    label(f.from) === label(trip.from) && label(f.to) === label(trip.to)) || app.add({ ...trip, with: draft.who });
-
-  const confirm = (trip, back, notes) => {
-    sheet.title('Is this right?');
-    const error = el('p', { class: 'error' });
-    const yes = el('button', { class: 'btn', onclick: () => busy(yes, error, async () => {
-      const added = await app.add({ ...trip, with: draft.who });
-      offerConnection(added);
-    }) }, 'Yes, add it');
-    sheet.show(...noteList(notes), boardingPass(trip, app.user().miles), trip.source === 'api' ? credit() : null, who(), error, yes,
-      notes ? el('button', { class: 'btn alt', onclick: () => edit(trip) }, 'Change something') : null,
-      el('button', { class: 'btn alt', onclick: back }, 'No, go back'));
+  /** Put found legs on the end of the journey and show it. */
+  const include = (items, warning) => {
+    draft.legs.push(...items);
+    draft.warning = warning;
+    review();
   };
 
-  const confirmMany = (items, warning) => {
-    const trips = items.map(i => i.trip);
-    const ordered = trips.every(isFlight) ? joinedOrder(trips) : null;
-    const shown = ordered ? ordered.map(({ id: _, ...t }) => t) : trips;
-    const reason = !ordered && trips.length > 1 && trips.every(isFlight)
-      ? checkConnection(trips.map((t, i) => ({ ...t, id: String(i) }))).reason : null;
-    sheet.title('Is this right?');
+  const review = () => {
+    if (!draft.legs.length) return ask();
+    sheet.title(replace ? 'Your new route' : draft.legs.length > 1 ? 'Your journey' : 'Is this right?');
+    const trips = draft.legs.map(i => i.trip);
     const error = el('p', { class: 'error' });
-    const yes = el('button', { class: 'btn', onclick: () => busy(yes, error, async () => {
-      const saved = [];
-      for (const trip of shown) saved.push(await save(trip));
-      if (ordered && !saved.some(t => t.pending)) await app.connect(saved.map(t => t.id));
+    const yes = el('button', { class: 'btn', onclick: () => busy(yes, error, save) },
+      replace ? 'Save new route' : trips.length > 1 ? `Save journey · ${trips.length} legs` : 'Yes, add it');
+    const passes = draft.legs.flatMap((item, i) => [
+      ...noteList(item.notes), boardingPass(item.trip, app.user().miles),
+      el('div', { class: 'pass-actions' },
+        el('button', { type: 'button', class: 'link', onclick: () => { draft.legs.splice(i, 1); edit(item.trip); } }, 'Change'),
+        el('button', { type: 'button', class: 'link-danger', onclick: () => { draft.legs.splice(i, 1); review(); } }, 'Remove')),
+    ]);
+    sheet.show(draft.warning ? el('p', { class: 'note' }, draft.warning) : null, ...passes,
+      trips.some(t => t.source === 'api') ? credit() : null,
+      el('button', { type: 'button', class: 'btn alt', onclick: next }, '+ Add another leg'),
+      hopRow(), replace ? null : who(), error, yes);
+  };
+
+  /** A taxi or short drive at the end, which only changes where the journey finished. */
+  const hopRow = () => {
+    const box = el('div', {});
+    const open = () => box.replaceChildren(placePicker('Short hop to', draft.hop, 'car', p => {
+      draft.hop = p;
+      if (p) review();
+    }), el('p', { class: 'note' }, 'This becomes your destination. No extra drive is added.'));
+    box.append(draft.hop
+      ? el('div', { class: 'hop-set' }, el('span', {}, `🚕 Then a short hop to ${draft.hop.city || draft.hop.name} ${flag(draft.hop.cc)} ${countryName(draft.hop.cc)}`),
+        el('button', { type: 'button', class: 'link-danger', onclick: () => { draft.hop = null; review(); } }, 'Remove'))
+      : el('button', { type: 'button', class: 'btn alt', onclick: open }, '🚕 Finish somewhere else (short hop)'));
+    return box;
+  };
+
+  const who = () => whoPicker(app, draft.who, ids => { draft.who = ids; });
+
+  const save = async () => {
+    const legs = draft.legs.map((i, n) => ({ ...i.trip, with: draft.who,
+      ...(draft.hop && n === draft.legs.length - 1 ? { hop: draft.hop } : {}) }));
+    if (replace) {
+      await app.change({ action: 'replace', id: replace.id, legs });
       sheet.close();
-    }) }, ordered ? 'Yes, add connection' : `Yes, add ${shown.length === 1 ? 'it' : 'all ' + shown.length}`);
-    sheet.show(...[warning, reason].filter(Boolean).map(t => el('p', { class: 'note' }, t)),
-      ...shown.flatMap(t => [boardingPass(t, app.user().miles), ...noteList(items.find(i => i.trip.number === t.number && i.trip.date === t.date)?.notes)]),
-      shown.some(t => t.source === 'api') ? credit() : null, who(), error, yes,
-      el('button', { class: 'btn alt', onclick: ask }, 'No, go back'));
+      return done?.();
+    }
+    const added = await app.addJourney(legs);
+    if (added.length === 1 && !draft.hop) offerConnection(added[0]); else sheet.close();
   };
 
   const offerConnection = added => {

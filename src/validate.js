@@ -20,6 +20,7 @@ function place(p, mode) {
 }
 
 export { isDate };
+export const cleanHop = p => place(p, 'car');
 
 const tagId = v => typeof v === 'string' && /^[a-z0-9-]{1,40}$/.test(v);
 export const cleanWith = v => [...new Set(Array.isArray(v) ? v : [])].filter(tagId).slice(0, 30);
@@ -63,5 +64,7 @@ export function cleanFlight(input) {
     km: guess.km, min: believable ? timed : guess.min, minEstimated: !believable,
     source: ['api', 'ticket'].includes(input.source) ? input.source : 'manual',
     with: cleanWith(input.with),
+    // A short hop on from where this leg lands. Delays and cancellations are only set by a later change.
+    ...(place(input.hop, 'car') ? { hop: place(input.hop, 'car') } : {}),
   };
 }

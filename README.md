@@ -54,3 +54,9 @@ After changing any code, run `npm run deploy`.
     test/            run with: npm test
 
 Airport data: OurAirports (public domain). Map: world-atlas / Natural Earth.
+
+## Journeys, delays and cancellations
+
+**+** builds a journey leg by leg, mixing flights, drives, trains and ferries. It counts as one trip: only where it starts and ends is counted as visited (unless layover countries are switched on), and waits between legs count towards travel time when both legs have times. **Finish somewhere else** changes the destination for a taxi or short drive without adding a leg.
+
+Open a journey (from **Trips**, or the banner on the day) to mark a leg delayed or cancelled, including turned back on the way. If later legs are lost, **Add your new route** records how you got there instead. The original plan is kept, and lateness is worked out from the arrival times. Replay shows a turned-back leg going halfway, hitting an X and bouncing back.

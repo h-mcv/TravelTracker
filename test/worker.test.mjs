@@ -230,3 +230,28 @@ test('friends need both sides, see totals only, and go when the account does', a
   await send('/api/account', { method: 'DELETE', cookie: ben });
   assert.equal((await get(ann)).friends.length, 0);
 });
+
+test('a journey is saved, delayed, rerouted and undone', async () => {
+  const cookie = session(await password('/auth/signup', 'journey@example.com', 'long enough'));
+  const change = async body => {
+    const res = await send('/api/changes', { method: 'POST', cookie, body });
+    return { status: res.status, ...(await res.json()) };
+  };
+  const mine = async () => (await (await send('/api/me', { cookie })).json()).flights;
+  const legs = [leg('EI154', DUB, LHR), leg('BA107', LHR, JFK, '2026-03-06')];
+  const made = await change({ action: 'add', legs });
+  assert.equal(made.error, undefined);
+  assert.equal(made.flights.length, 2);
+  const [first] = (await mine()).filter(f => f.seq === 0);
+  const delayed = await change({ action: 'delay', id: first.id, minutes: 600, missed: true });
+  assert.equal(delayed.flights.filter(f => f.status === 'missed').length, 1);
+  await change({ action: 'replace', id: first.id, legs: [leg('BA109', LHR, JFK, '2026-03-07')] });
+  assert.equal((await mine()).length, 3);
+  assert.equal((await change({ action: 'cancel', id: 'nope', how: 'before' })).status, 404);
+  const theirs = await send('/api/changes', { method: 'POST', cookie: other, body: { action: 'reset', id: first.id } });
+  assert.equal(theirs.status, 404);
+  await change({ action: 'reset', id: first.id });
+  const left = await mine();
+  assert.equal(left.length, 2);
+  assert.ok(left.every(f => !f.status && !f.delay && f.journeyId));
+});

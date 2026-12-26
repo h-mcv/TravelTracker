@@ -1,6 +1,6 @@
-import { connectFlights, splitJourney, removeFlight } from '../public/js/logic.js';
+import { connectFlights, splitJourney, removeFlight, changeJourney, sameTrip, MAX_LEGS } from '../public/js/logic.js';
 import { lookupFlight, LookupError } from './aerodatabox.js';
-import { cleanFlight, cleanSocial, cleanWith, isDate } from './validate.js';
+import { cleanFlight, cleanHop, cleanSocial, cleanWith, isDate } from './validate.js';
 import { readTicket, TicketError } from './gemini.js';
 import { friends } from './friends.js';
 
@@ -155,11 +155,23 @@ async function saveJourneys(env, userId, before, after) {
   await env.DB.batch(changed.map(f => update.bind(f.journeyId, f.id, userId)));
 }
 
-const sameTrip = (a, b) => {
-  const end = p => p.iata || p.name || p.city;
-  return a.date === b.date && (a.mode || 'flight') === b.mode && a.number === b.number &&
-    end(a.from) === end(b.from) && end(a.to) === end(b.to) && (a.depLocal || '') === (b.depLocal || '');
-};
+/** Writes whatever differs between the two lists: new legs, edited ones and removed ones. */
+async function saveChanges(env, userId, before, after) {
+  const row = ({ id: _, journeyId, ...data }) => [JSON.stringify(data), journeyId || null];
+  const was = new Map(before.map(f => [f.id, JSON.stringify(row(f))]));
+  const kept = new Set(after.map(f => f.id));
+  const writes = [];
+  for (const f of after) {
+    if (was.get(f.id) === JSON.stringify(row(f))) continue;
+    const sql = was.has(f.id) ? 'UPDATE flights SET data = ?1, journey_id = ?2 WHERE id = ?3 AND user_id = ?4'
+      : 'INSERT INTO flights (data, journey_id, id, user_id) VALUES (?1, ?2, ?3, ?4)';
+    writes.push(env.DB.prepare(sql).bind(...row(f), f.id, userId));
+  }
+  for (const f of before) {
+    if (!kept.has(f.id)) writes.push(env.DB.prepare('DELETE FROM flights WHERE id = ?1 AND user_id = ?2').bind(f.id, userId));
+  }
+  if (writes.length) await env.DB.batch(writes);
+}
 
 const profile = u => ({ name: u.name, email: u.email, home: u.home ? JSON.parse(u.home) : null,
   countLayovers: !!u.count_layovers, miles: !!u.miles });
@@ -257,18 +269,35 @@ async function api(req, env, url) {
     if (!flight) return fail('That trip is missing a start, an end or a date.');
     const flights = await loadFlights(env, user.id);
     if (flights.length >= MAX_FLIGHTS) return fail('Flight limit reached.');
-    if (flights.some(f => sameTrip(f, flight))) return fail('You have already added that one.', 409);
+    if (flights.some(f => !f.status && sameTrip(f, flight))) return fail('You have already added that one.', 409);
     const id = crypto.randomUUID();
     await env.DB.prepare('INSERT INTO flights (id, user_id, data) VALUES (?1, ?2, ?3)')
       .bind(id, user.id, JSON.stringify(flight)).run();
     return json({ flight: { ...flight, id, journeyId: null } }, 201);
   }
 
+  // Adding a journey, delays, cancellations, replacement legs and short hops.
+  if (route === 'POST changes') {
+    const change = { action: String(body.action), id: String(body.id || ''), minutes: Number(body.minutes),
+      how: body.how, missed: body.missed === true, place: body.place ? cleanHop(body.place) : null };
+    if (change.action === 'add' || change.action === 'replace') {
+      change.legs = (Array.isArray(body.legs) ? body.legs.slice(0, MAX_LEGS + 1) : []).map(cleanFlight);
+      if (change.legs.some(l => !l)) return fail('That trip is missing a start, an end or a date.');
+    }
+    if (body.place && !change.place) return fail('Pick the place from the list.');
+    const before = await loadFlights(env, user.id);
+    const result = changeJourney(before, change, () => crypto.randomUUID());
+    if (result.error) return fail(result.error, result.status || 400);
+    if (result.flights.length > MAX_FLIGHTS) return fail('Flight limit reached.');
+    await saveChanges(env, user.id, before, result.flights);
+    return json({ flights: result.flights });
+  }
+
   if (route === 'DELETE flights' && path[1]) {
     const before = await loadFlights(env, user.id);
     const after = removeFlight(before, path[1]);
     await env.DB.prepare('DELETE FROM flights WHERE id = ?1 AND user_id = ?2').bind(path[1], user.id).run();
-    await saveJourneys(env, user.id, before, after);
+    await saveChanges(env, user.id, before, after);
     return json({ flights: after });
   }
 
@@ -276,14 +305,14 @@ async function api(req, env, url) {
     const before = await loadFlights(env, user.id);
     const result = connectFlights(before, Array.isArray(body.flightIds) ? body.flightIds : [], crypto.randomUUID());
     if (result.error) return fail(result.error);
-    await saveJourneys(env, user.id, before, result.flights);
+    await saveChanges(env, user.id, before, result.flights);
     return json({ flights: result.flights });
   }
 
   if (route === 'DELETE journeys' && path[1]) {
     const before = await loadFlights(env, user.id);
     const after = splitJourney(before, path[1]);
-    await saveJourneys(env, user.id, before, after);
+    await saveChanges(env, user.id, before, after);
     return json({ flights: after });
   }
 

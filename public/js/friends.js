@@ -2,6 +2,7 @@
 import { el, number, distance, plural } from './dom.js';
 import { openSheet, busy } from './sheets.js';
 import { newTag } from './people.js';
+import { toJourneys, countryCodes } from './logic.js';
 
 const METRICS = [['countries', 'Countries'], ['flights', 'Flights'], ['km', 'Distance'], ['hours', 'Hours'], ['trips', 'All trips']];
 let metric = 'countries', span = 'all';
@@ -14,8 +15,8 @@ const tagFor = (app, code) => app.social().people.find(p => p.friend === code);
 function together(app, code) {
   const tag = tagFor(app, code);
   if (!tag) return null;
-  const trips = app.flights().filter(f => f.with?.includes(tag.id));
-  const countries = new Set([...trips.flatMap(f => [f.from.cc, f.to.cc]),
+  const trips = toJourneys(app.flights()).filter(j => j.reached && j.legs[0].with?.includes(tag.id));
+  const countries = new Set([...countryCodes(trips, app.user().countLayovers),
     ...Object.entries(app.social().countries).filter(([, times]) => times.some(t => t.includes(tag.id))).map(([c]) => c)].filter(Boolean));
   return { tag, trips: trips.length, countries: countries.size };
 }

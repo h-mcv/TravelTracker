@@ -1,7 +1,9 @@
-// The slide-up screens: add a flight, flight list, one journey, settings.
+// The slide-up screens and the pieces they share: flight list, boarding pass, settings.
 import { el, flag, countryName, distance, duration, longDate, localDay, plural } from './dom.js';
 import { loadAirports, searchAirports, nearestAirports } from './airports.js';
-import { whoText, whoPicker, newTag } from './people.js';
+import { searchPlaces, placesAt } from './places.js';
+import { journeyDetail, journeyTitle, statusText } from './journey.js';
+import { whoText, newTag } from './people.js';
 import { toJourneys, MODES, modeOf, isFlight, label } from './logic.js';
 
 export const credit = () => el('p', { class: 'note' }, 'Flight data by ',
@@ -64,6 +66,35 @@ export function hereButton(find, show) {
   return [button, error];
 }
 
+/** A search box for any town, station or port. */
+export function placePicker(name, initial, mode, onPick) {
+  const input = el('input', { type: 'search', placeholder: 'Town, station or port', autocomplete: 'off', autocorrect: 'off',
+    value: initial ? label(initial) : '' });
+  const options = el('div', { class: 'options' });
+  let timer, latest = 0;
+  const show = found => options.replaceChildren(...found.map(p => el('button', { type: 'button', onclick: () => {
+    input.value = p.name; options.replaceChildren(); onPick(p);
+  } }, p.name, el('small', {}, p.detail))));
+  input.addEventListener('input', () => {
+    onPick(null);
+    clearTimeout(timer);
+    const turn = ++latest;
+    timer = setTimeout(async () => {
+      try {
+        const found = await searchPlaces(input.value);
+        if (turn !== latest) return;
+        show(found);
+      } catch {
+        options.replaceChildren(el('p', { class: 'note' }, 'Place search needs a connection.'));
+      }
+    }, 350);
+  });
+  return el('div', {}, el('label', {}, name), input,
+    ...hereButton(here => placesAt(here, mode), found => {
+      clearTimeout(timer); latest++; onPick(null); input.value = ''; show(found);
+    }), options);
+}
+
 export function airportPicker(label, initial, onPick) {
   const input = el('input', { type: 'search', placeholder: 'City, airport or code', autocomplete: 'off', autocorrect: 'off',
     value: initial ? `${initial.city || initial.name} (${initial.iata})` : '' });
@@ -84,7 +115,9 @@ export function boardingPass(f, miles) {
   const end = (a, time) => el('div', {}, el('b', { class: flight ? '' : 'town' }, label(a)),
     el('small', {}, flight ? a.city || a.name : a.detail || countryName(a.cc)), el('small', {}, time || ''));
   const fact = (name, value) => value ? el('div', {}, el('span', {}, name), value) : null;
-  return el('div', { class: 'pass' },
+  const status = statusText(f);
+  return el('div', { class: `pass${f.status ? ' off' : ''}` },
+    status ? el('div', { class: 'status' }, status) : null,
     el('div', { class: 'route' }, end(f.from, f.depLocal), el('div', { class: 'mid', 'data-icon': MODES[modeOf(f)].icon }), end(f.to, f.arrLocal)),
     el('div', { class: 'facts' },
       fact('Date', longDate(f.date)), fact(flight ? 'Flight' : 'Service', f.number),
@@ -93,14 +126,14 @@ export function boardingPass(f, miles) {
       fact('From', `${flag(f.from.cc)} ${countryName(f.from.cc)}`), fact('To', `${flag(f.to.cc)} ${countryName(f.to.cc)}`)));
 }
 
-// ---------------------------------------------------------------- flight list and detail
-
-const title = j => [j.from, ...j.layovers, j.to].map(label).join(' → ');
+// ---------------------------------------------------------------- flight list
 
 export function flightList(app, journeys, period) {
   const sheet = openSheet(`Trips · ${period}`);
   const picked = new Set();
   let selecting = false;
+  // Only plain flights can be joined by ticking them.
+  const joinable = () => toJourneys(app.flights()).filter(j => j.legs.every(l => isFlight(l) && !l.status));
 
   const draw = () => {
     const error = el('p', { class: 'error' });
@@ -108,54 +141,31 @@ export function flightList(app, journeys, period) {
       await app.connect([...picked]); sheet.close();
     }) }, picked.size < 2 ? 'Tick two or more flights' : `Connect ${picked.size} flights`);
     // Connecting can reach outside the period on screen, so choose from every flight.
-    const shown = selecting ? toJourneys(app.flights().filter(isFlight)) : journeys;
+    const shown = selecting ? joinable() : journeys;
     const rows = [...shown].reverse().map(j => {
       const ids = j.legs.map(l => l.id);
       const on = ids.every(id => picked.has(id));
+      const trouble = j.legs.some(l => l.status) ? (j.reached ? 'Disrupted' : 'Cancelled') : j.delay ? 'Delayed' : null;
       return el('button', { class: `row${on ? ' picked' : ''}`, onclick: () => {
         if (!selecting) return journeyDetail(app, j);
         for (const id of ids) on ? picked.delete(id) : picked.add(id);
         draw();
       } },
-      selecting ? el('span', {}, on ? '☑' : '☐') : el('span', {}, MODES[modeOf(j.legs[0])].icon),
-      el('div', { class: 'grow' }, el('b', {}, `${title(j)} ${flag(j.to.cc)}`),
+      selecting ? el('span', {}, on ? '☑' : '☐') : el('span', {}, MODES[j.mode].icon),
+      el('div', { class: 'grow' }, el('b', {}, `${journeyTitle(j)} ${flag(j.to.cc)}`),
         el('small', {}, `${longDate(j.date)} · ${j.legs.map(l => l.number).filter(Boolean).join(', ') || (j.legs[0].source === 'ticket' ? 'from a ticket' : 'entered by hand')} · ${distance(j.km, app.user().miles)}`),
         j.legs[0].with?.length ? el('small', {}, `With ${whoText(app.social(), j.legs[0].with)}`) : null),
       j.legs.some(l => l.pending) ? el('span', { class: 'tag' }, 'Waiting to sync') : null,
-      j.legs.length > 1 ? el('span', { class: 'tag' }, 'Connection') : null);
+      trouble ? el('span', { class: 'tag warn' }, trouble) : j.legs.length > 1 ? el('span', { class: 'tag' }, `${j.legs.length} legs`) : null);
     });
     const toggle = el('button', { class: 'btn alt', onclick: () => { selecting = !selecting; picked.clear(); draw(); } },
       selecting ? 'Cancel' : 'Connect flights together');
     const scroll = sheet.body.scrollTop;
-    sheet.show(app.flights().filter(isFlight).length > 1 ? toggle : null, selecting ? connect : null, error, ...rows,
+    sheet.show(joinable().length > 1 ? toggle : null, selecting ? connect : null, error, ...rows,
       rows.length ? credit() : el('p', { class: 'note' }, 'No trips in this period yet.'));
     sheet.body.scrollTop = scroll;
   };
   draw();
-}
-
-function journeyDetail(app, journey) {
-  const sheet = openSheet(title(journey));
-  const error = el('p', { class: 'error' });
-  const legs = journey.legs.map(leg => {
-    const remove = el('button', { class: 'btn danger', onclick: () => {
-      if (window.confirm(`Delete ${label(leg.from)} → ${label(leg.to)} on ${longDate(leg.date)}?`)) {
-        busy(remove, error, async () => { await app.remove(leg.id); sheet.close(); });
-      }
-    } }, 'Delete this trip');
-    return el('div', {}, boardingPass(leg, app.user().miles), remove);
-  });
-  const split = journey.legs.length > 1 ? el('button', { class: 'btn alt', onclick: () => busy(split, error, async () => {
-    await app.disconnect(journey.id); sheet.close();
-  }) }, 'Split into separate flights') : null;
-  const layover = journey.layovers.length
-    ? el('p', { class: 'note' }, `${plural(journey.legs.length, 'leg')}, connecting in ${journey.layovers.map(a => a.city).join(' and ')}.`) : null;
-  // Changes are saved as they are made, to every leg of the trip.
-  const who = whoPicker(app, journey.legs[0].with || [], ids => {
-    error.textContent = '';
-    app.tag(journey.legs.map(l => l.id), ids).catch(e => { error.textContent = `Not saved: ${e.message}`; });
-  });
-  sheet.show(layover, who, ...legs, split, error);
 }
 
 // ---------------------------------------------------------------- settings

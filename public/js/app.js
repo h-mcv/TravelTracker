@@ -1,6 +1,7 @@
-import { el, distance, number, localDay } from './dom.js';
+import { el, number, localDay, duration, plural } from './dom.js';
 import { remote, demo } from './api.js';
-import { stats, shiftPeriod, periodLabel, isFlight, MODES } from './logic.js';
+import { stats, shiftPeriod, periodLabel, toJourneys, inPeriod, MODES } from './logic.js';
+import { journeyDetail, journeyTitle } from './journey.js';
 import { Atlas, loadWorld } from './map.js';
 import { flightList, settings } from './sheets.js';
 import { addFlight } from './add.js';
@@ -37,14 +38,18 @@ async function sync() {
   if (inDemo || syncing || !state.user) return;
   syncing = true;
   try {
-    for (const waiting of outbox()) {
-      const { id, owner, pending, journeyId, ...trip } = waiting;
-      let added = null;
-      try { added = (await app.api.addFlight(trip)).flight; }
+    // The legs of one journey were saved with the same pending journeyId, and go up together.
+    const journeys = new Map();
+    for (const t of outbox()) journeys.set(t.journeyId || t.id, [...(journeys.get(t.journeyId || t.id) || []), t]);
+    for (const waiting of journeys.values()) {
+      const legs = waiting.map(({ id, owner, pending, journeyId, seq, ...trip }) => trip);
+      let result = null;
+      try { result = await app.api.change({ action: 'add', legs }); }
       catch (e) { if (e.status !== 409) break; } // 409: it is already saved
-      setOutbox(outbox().filter(t => t.id !== id));
-      state.flights = state.flights.filter(f => f.id !== id).concat(added || []);
-      changed();
+      const ids = new Set(waiting.map(t => t.id));
+      setOutbox(outbox().filter(t => !ids.has(t.id)));
+      if (result) apply(result);
+      else { state.flights = state.flights.filter(f => !ids.has(f.id)); changed(); }
     }
   } finally { syncing = false; }
 }
@@ -72,22 +77,30 @@ const app = {
   api: inDemo ? demo(today) : remote,
   user: () => state.user,
   flights: () => state.flights,
-  async add(flight) {
+  async addJourney(legs) {
+    const before = new Set(state.flights.map(f => f.id));
     let added;
     try {
-      added = (await app.api.addFlight(flight)).flight;
+      const { flights } = await app.api.change({ action: 'add', legs });
+      // A leg saved earlier on its own counts as part of what was added.
+      const moved = f => f.journeyId && !state.flights.some(o => o.id === f.id && o.journeyId === f.journeyId);
+      added = flights.filter(f => !before.has(f.id) || moved(f));
+      state.flights = [...flights, ...outbox()];
     } catch (e) {
       if (e.status !== 0 || inDemo) throw e;
-      added = { ...flight, id: newId(), journeyId: null, pending: true, owner: state.user.email };
-      setOutbox([...outbox(), added]);
+      const journeyId = legs.length > 1 ? newId() : null;
+      added = legs.map((leg, seq) => ({ ...leg, id: newId(), journeyId, ...(journeyId ? { seq } : {}), pending: true, owner: state.user.email }));
+      setOutbox([...outbox(), ...added]);
+      state.flights = [...state.flights, ...added];
     }
-    state.flights = [...state.flights, added];
-    // Jump to the period the new flight belongs to, so it is visible.
+    // Jump to the period the new journey belongs to, so it is visible.
     const size = state.period.type === 'month' ? 7 : 4;
-    if (state.period.type !== 'all') state.period.key = added.date.slice(0, size);
+    if (state.period.type !== 'all') state.period.key = added[0].date.slice(0, size);
     changed();
     return added;
   },
+  /** Delays, cancellations, replacement legs and short hops. */
+  async change(change) { apply(await app.api.change(change)); },
   async remove(id) {
     if (id.startsWith('pending-')) {
       setOutbox(outbox().filter(t => t.id !== id));
@@ -191,7 +204,12 @@ function refresh() {
     return;
   }
   const s = statsFor(period);
-  const upcoming = state.flights.filter(f => f.date > today && f.date.startsWith(period.key));
+  const journeys = toJourneys(state.flights);
+  const later = journeys.filter(j => j.date > today && inPeriod(j.date, period));
+  const upcoming = later.flatMap(j => j.done);
+  // Something happening about now, so a delay can be recorded in one tap.
+  const day = offset => localDay(new Date(Date.now() + offset * 864e5));
+  const current = journeys.find(j => j.legs.some(l => l.date >= day(-1) && l.date <= day(1)) && !j.legs.some(l => l.pending));
   const tab = (type, label) => el('button', { class: period.type === type ? 'on' : '', onclick: () => {
     const key = type === 'all' ? '' : today.slice(0, type === 'month' ? 7 : 4);
     state.period = { type, key }; refresh();
@@ -211,6 +229,8 @@ function refresh() {
     news ? el('button', { class: 'banner', onclick: () => showWrapped(news) },
       `Your ${periodLabel(news)} wrapped is ready`, el('span', {}, '›')) : null,
     !state.user.home ? el('button', { class: 'banner', onclick: () => settings(app) }, 'Set your home airport', el('span', {}, '›')) : null,
+    current ? el('button', { class: 'banner quiet', onclick: () => journeyDetail(app, current) },
+      `${journeyTitle(current)} · delayed or cancelled?`, el('span', {}, '›')) : null,
     el('div', { class: 'seg' }, tab('month', 'Month'), tab('year', 'Year'), tab('all', 'Lifetime')),
     el('div', { class: 'period' }, arrow(-1, '‹', 'Earlier'), el('span', {}, periodLabel(period)), arrow(1, '›', 'Later')),
     el('div', { class: 'stats' },
@@ -219,12 +239,14 @@ function refresh() {
       stat(number(s.countries.length), s.countries.length === 1 ? 'country' : 'countries'),
       stat(number(s.min / 60), 'hours')),
     others ? el('p', { class: 'also' }, others) : null,
+    s.delayMin || s.cancelled ? el('p', { class: 'also' }, [s.delayMin ? `⏱ ${duration(s.delayMin)} delayed` : null,
+      s.cancelled ? `✕ ${plural(s.cancelled, 'cancellation')}` : null].filter(Boolean).join(' · ')) : null,
     waiting ? el('p', { class: 'also' }, `${waiting} saved on this phone, waiting to sync`) : null,
     el('div', { class: 'actions' },
-      action('Trips', () => flightList(app, [...s.journeys, ...stats(upcoming, period, { today: '9999-12-31' }).journeys], periodLabel(period)), !state.flights.length),
-      action('Replay', () => openReplay(app, s, periodLabel(period)), !s.trips),
+      action('Trips', () => flightList(app, [...s.all, ...later], periodLabel(period)), !state.flights.length),
+      action('Replay', () => openReplay(app, s, periodLabel(period)), !s.all.length),
       action('Wrapped', () => showWrapped(period), !s.trips || period.type === 'all')),
-    el('button', { class: 'plus', 'aria-label': 'Add a trip', onclick: () => addFlight(app) }, '+'),
+    el('button', { class: 'plus', 'aria-label': 'Add a journey', onclick: () => addFlight(app) }, '+'),
   ].filter(Boolean));
 
   atlas?.set({ legs: s.legs, future: upcoming, countries: s.countries, home: user.home });

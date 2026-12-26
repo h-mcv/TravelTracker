@@ -40,7 +40,7 @@ const continentBars = w => el('div', { class: 'bars-list' }, w.continents.map(c 
 
 /** Countries from trips, plus the ones ticked by hand. */
 function visited(app, today) {
-  const flown = toJourneys(app.flights().filter(f => f.date <= today));
+  const flown = toJourneys(app.flights()).filter(j => j.date <= today);
   const countLayovers = app.user().countLayovers;
   const travelled = countryCodes(flown, countLayovers);
   const mine = new Set(app.user().visited || []);
@@ -56,8 +56,8 @@ const toggle = (app, code) => {
 };
 
 /** The different sets of people on tagged trips to a country. */
-const tripTimes = (app, today, code) => uniqueTimes(app.flights()
-  .filter(f => f.date <= today && f.with?.length && (f.from.cc === code || f.to.cc === code)).map(f => f.with));
+const tripTimes = (app, today, code) => uniqueTimes(toJourneys(app.flights())
+  .filter(j => j.date <= today && j.legs[0].with?.length && countryCodes([j], app.user().countLayovers).has(code)).map(j => j.legs[0].with));
 const manualTimes = (app, code) => app.social().countries[code] || [];
 const setTimes = (app, code, times) => app.saveSocial({ ...app.social(), countries: { ...app.social().countries, [code]: times } });
 const timesText = (app, today, code) => uniqueTimes([...manualTimes(app, code), ...tripTimes(app, today, code)])
