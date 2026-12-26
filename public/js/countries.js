@@ -1,6 +1,6 @@
 // The World page: where you have been, from your trips and from before you started logging.
 import { el, flag, countryName, plural } from './dom.js';
-import { CONTINENTS, TOTAL, worldStats } from './continents.js';
+import { CONTINENTS, TOTAL, worldStats, matchesCountry } from './continents.js';
 import { countryCodes, toJourneys } from './logic.js';
 import { openSheet } from './sheets.js';
 import { play, flagSlide, globeSlide, counter } from './wrapped.js';
@@ -84,15 +84,16 @@ function openList(app, today) {
         app.saveVisited([...mine]);
       } }, el('span', {}, flag(code)), el('span', { class: 'grow' }, countryName(code)), mark);
       paint();
-      return { row, name: countryName(code).toLowerCase() };
+      return { row, code, name: countryName(code) };
     });
     return { name: c.name, rows, node: el('section', {}, el('h3', {}, c.name), rows.map(r => r.row)) };
   });
   const none = el('p', { class: 'note', hidden: true }, 'No country by that name.');
   const search = el('input', { type: 'search', placeholder: 'Find a country', autocomplete: 'off', oninput: () => {
-    const q = search.value.trim().toLowerCase();
+    const q = search.value.trim();
+    body.classList.toggle('searching', !!q); // results only, without continent headings
     for (const g of groups) {
-      for (const r of g.rows) r.row.hidden = !r.name.includes(q);
+      for (const r of g.rows) r.row.hidden = !matchesCountry(r.code, r.name, q);
       g.node.hidden = g.rows.every(r => r.row.hidden);
     }
     none.hidden = groups.some(g => !g.node.hidden);

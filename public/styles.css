@@ -274,3 +274,4 @@ canvas.globe { height: min(46vh, 380px); cursor: grab; }
 .country.picked { background: rgba(255,181,71,.16); }
 .country:disabled { color: var(--text); }
 .tick { color: var(--accent); font-weight: 700; font-size: 14px; }
+.list .searching h3 { display: none; }

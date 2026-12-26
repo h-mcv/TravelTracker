@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { distanceKm, stats, connectFlights, removeFlight, checkConnection, shiftPeriod, toJourneys, withYear } from '../public/js/logic.js';
-import { CONTINENTS, TOTAL, worldStats } from '../public/js/continents.js';
+import { CONTINENTS, TOTAL, worldStats, matchesCountry } from '../public/js/continents.js';
 
 const P = {
   DUB: { iata: 'DUB', cc: 'IE', lat: 53.4287, lon: -6.2621, city: 'Dublin' },
@@ -101,4 +101,16 @@ test('there are 195 countries, each on one continent', () => {
   assert.equal(new Set(CONTINENTS.flatMap(c => c.countries)).size, 195);
   assert.equal(worldStats(['IE', 'US', 'HK']).seen, 3);
   assert.equal(worldStats(['IE', 'US', 'HK']).countries, 2);
+});
+
+test('country search matches the start of a name, including other names', () => {
+  const names = new Intl.DisplayNames(['en'], { type: 'region' });
+  const found = q => CONTINENTS.flatMap(c => [...c.countries, ...c.territories]).filter(c => matchesCountry(c, names.of(c), q));
+  for (const q of ['England', 'uk', 'U.K.', 'united king', 'Scotland', 'britain']) assert.ok(found(q).includes('GB'), q);
+  assert.deepEqual(found('england'), ['GB']);
+  assert.ok(!found('land').includes('IE'));
+  assert.equal(found('europe').length, 0);
+  assert.ok(found('holland').includes('NL'));
+  assert.ok(found('saint lu').includes('LC'));
+  assert.ok(found('turk').includes('TR'));
 });

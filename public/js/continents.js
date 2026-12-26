@@ -25,3 +25,22 @@ export function worldStats(codes) {
   return { countries, percent: Math.round(countries / TOTAL * 1000) / 10, continents,
     seen: continents.filter(c => c.visited).length };
 }
+
+// Other names people type. England, Scotland, Wales and Northern Ireland all count as the UK.
+const ALIASES = {
+  GB: ['UK', 'England', 'Scotland', 'Wales', 'Northern Ireland', 'Great Britain', 'Britain'],
+  US: ['USA', 'US', 'America', 'United States of America', 'The States'],
+  AE: ['UAE', 'Emirates', 'Dubai', 'Abu Dhabi'], NL: ['Holland'], CZ: ['Czech Republic'], TR: ['Turkey'],
+  CI: ['Ivory Coast'], CV: ['Cabo Verde'], MM: ['Burma'], SZ: ['Swaziland'], TL: ['East Timor'],
+  CD: ['DRC', 'DR Congo', 'Democratic Republic of the Congo', 'Zaire'], CG: ['Republic of the Congo'],
+  MK: ['Macedonia'], VA: ['Vatican'], PS: ['Palestine'], KR: ['Korea'], KP: ['Korea'], SA: ['KSA'],
+  CH: ['Swiss'], NZ: ['Aotearoa'], LA: ['Lao'], VN: ['Viet Nam'], BA: ['Herzegovina'], IR: ['Persia'],
+};
+
+const plain = s => s.normalize('NFD').replace(/[\u0300-\u036f.]/g, '').toLowerCase().trim();
+
+/** True when the country's name, or another name for it, starts with what was typed. */
+export function matchesCountry(code, name, query) {
+  const q = plain(query);
+  return [name, name.replace(/^St\.? /, 'Saint '), ...(ALIASES[code] || [])].some(n => plain(n).startsWith(q));
+}
