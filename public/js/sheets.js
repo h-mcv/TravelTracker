@@ -1,6 +1,6 @@
 // The slide-up screens: add a flight, flight list, one journey, settings.
 import { el, flag, countryName, distance, duration, longDate, localDay, plural } from './dom.js';
-import { loadAirports, searchAirports } from './airports.js';
+import { loadAirports, searchAirports, nearestAirports } from './airports.js';
 import { toJourneys, MODES, modeOf, isFlight, label } from './logic.js';
 
 export const credit = () => el('p', { class: 'note' }, 'Flight data by ',
@@ -41,18 +41,41 @@ export async function busy(button, errorBox, action) {
   finally { button.disabled = false; }
 }
 
+const whereAmI = () => new Promise((resolve, reject) => {
+  if (!navigator.geolocation) return reject(new Error('This device cannot share its location.'));
+  navigator.geolocation.getCurrentPosition(p => resolve({ lat: p.coords.latitude, lon: p.coords.longitude }),
+    e => reject(new Error(e.code === 1 ? 'Location is blocked. Allow it in your iPhone settings, or type the place.'
+      : 'Your location could not be found. Type the place instead.')),
+    { timeout: 15000, maximumAge: 120000 });
+});
+
+/** A button under a From or To box: `find` turns a position into choices, `show` lists them. */
+export function hereButton(find, show) {
+  const error = el('p', { class: 'error' });
+  const button = el('button', { type: 'button', class: 'here', onclick: () => {
+    button.textContent = 'Finding you…';
+    busy(button, error, async () => {
+      const choices = await find(await whereAmI());
+      if (!choices.length) throw new Error('Nothing found near you. Type the place instead.');
+      show(choices);
+    }).finally(() => { button.textContent = '📍 Use current location'; });
+  } }, '📍 Use current location');
+  return [button, error];
+}
+
 export function airportPicker(label, initial, onPick) {
   const input = el('input', { type: 'search', placeholder: 'City, airport or code', autocomplete: 'off', autocorrect: 'off',
     value: initial ? `${initial.city || initial.name} (${initial.iata})` : '' });
   const options = el('div', { class: 'options' });
+  const show = found => options.replaceChildren(...found.map(a => el('button', { type: 'button', onclick: () => {
+    input.value = `${a.city || a.name} (${a.iata})`; options.replaceChildren(); onPick(a);
+  } }, `${flag(a.cc)} ${a.city || a.name} · ${a.iata}`, el('small', {}, a.name))));
   input.addEventListener('input', async () => {
     onPick(null);
-    const found = searchAirports(await loadAirports(), input.value);
-    options.replaceChildren(...found.map(a => el('button', { type: 'button', onclick: () => {
-      input.value = `${a.city || a.name} (${a.iata})`; options.replaceChildren(); onPick(a);
-    } }, `${flag(a.cc)} ${a.city || a.name} · ${a.iata}`, el('small', {}, a.name))));
+    show(searchAirports(await loadAirports(), input.value));
   });
-  return el('div', {}, el('label', {}, label), input, options);
+  return el('div', {}, el('label', {}, label), input,
+    ...hereButton(async here => nearestAirports(await loadAirports(), here), found => { onPick(null); input.value = ''; show(found); }), options);
 }
 
 export function boardingPass(f, miles) {

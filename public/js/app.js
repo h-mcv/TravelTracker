@@ -30,6 +30,7 @@ const setOutbox = list => store.set(OUTBOX, JSON.stringify(list));
 const newId = () => `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
 let syncing = false;
+let saving = false, unsaved = null;
 async function sync() {
   if (inDemo || syncing || !state.user) return;
   syncing = true;
@@ -74,25 +75,21 @@ const app = {
     }
     apply(await app.api.deleteFlight(id));
   },
-  // Shown at once, and put back if it cannot be saved.
+  // Shown at once. Saves go one at a time and send the latest list, so quick ticking cannot arrive out of order.
   async saveVisited(codes) {
-    const before = state.user.visited;
+    unsaved ||= { before: state.user.visited };
     state.user = { ...state.user, visited: codes };
     changed();
-    try { await app.api.visited(codes); }
-    catch (e) {
-      state.user = { ...state.user, visited: before };
+    if (saving) return;
+    saving = true;
+    try {
+      let sent;
+      do { sent = state.user.visited; await app.api.visited(sent); } while (sent !== state.user.visited);
+    } catch (e) {
+      state.user = { ...state.user, visited: unsaved.before };
       changed();
       window.alert(`Not saved: ${e.message}`);
-    }
-  },
-  async connect(ids) { apply(await app.api.connect(ids)); },
-  async disconnect(id) { apply(await app.api.disconnect(id)); },
-  async saveSettings(change) {
-    const next = { ...state.user, ...change };
-    await app.api.settings({ home: next.home, countLayovers: next.countLayovers, miles: next.miles });
-    state.user = next;
-    changed();
+    } finally { saving = false; unsaved = null; }
   },
   async signOut() {
     if (inDemo) return location.assign('/');

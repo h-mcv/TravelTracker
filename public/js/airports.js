@@ -1,3 +1,5 @@
+import { distanceKm } from './logic.js';
+
 let list;
 const plain = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -18,6 +20,13 @@ export function searchAirports(airports, query, max = 6) {
     return a.search.includes(q) ? 10 + a.size : 0;
   };
   return airports.map(a => [score(a), a]).filter(x => x[0]).sort((a, b) => b[0] - a[0]).slice(0, max).map(x => x[1]);
+}
+
+/** Airports near a point: the busier ones first, or just the closest if none is within 80 km. */
+export function nearestAirports(airports, here, max = 4) {
+  const near = airports.map(a => ({ a, km: distanceKm(here, a) })).sort((x, y) => x.km - y.km);
+  const local = near.filter(x => x.km <= 80).sort((x, y) => y.a.size - x.a.size || x.km - y.km);
+  return (local.length ? local : near.slice(0, 1)).slice(0, max).map(x => x.a);
 }
 
 /** The lookup service sometimes leaves out coordinates or country, so fill them in. */

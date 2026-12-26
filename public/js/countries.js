@@ -63,28 +63,51 @@ function countrySheet(app, today, code) {
       been ? 'Remove it' : 'I have been here'));
 }
 
-/** Every country with a tick box, searchable. */
-function listSheet(app, today, title, adding) {
-  const sheet = openSheet(title);
-  const search = el('input', { type: 'search', placeholder: 'Find a country', autocomplete: 'off' });
-  const list = el('div');
-  const draw = () => {
-    const { travelled, mine } = visited(app, today);
-    const has = c => travelled.has(c) || mine.has(c);
-    const q = search.value.trim().toLowerCase();
-    const rows = CONTINENTS.filter(c => !chosen || c.name === chosen).flatMap(c => {
-      const codes = [...c.countries, ...c.territories].filter(x => countryName(x).toLowerCase().includes(q) && (adding || q || has(x))).sort(byName);
-      return codes.length ? [el('h3', {}, c.name), ...codes.map(code => el('button', { class: `row${has(code) ? ' picked' : ''}`,
-        'aria-pressed': String(has(code)), disabled: travelled.has(code), onclick: () => { toggle(app, code); draw(); } },
-      el('span', {}, flag(code)), el('div', { class: 'grow' }, el('b', {}, countryName(code))),
-      el('span', { class: 'dim' }, travelled.has(code) ? 'From trips' : mine.has(code) ? '✓' : '+')))] : [];
+/** Full screen list of every country, for ticking off lots of them quickly. */
+function openList(app, today) {
+  const { travelled, mine } = visited(app, today);
+  const has = c => travelled.has(c) || mine.has(c);
+  const count = el('p', { class: 'note' });
+  const recount = () => { count.textContent = `${plural(new Set([...travelled, ...mine]).size, 'country', 'countries')} ticked`; };
+  // Rows are built once and changed in place, so the list never jumps while ticking.
+  const groups = CONTINENTS.map(c => {
+    const rows = [...c.countries, ...c.territories].sort(byName).map(code => {
+      const mark = el('span', { class: 'tick' });
+      const paint = () => {
+        row.classList.toggle('picked', has(code));
+        row.setAttribute('aria-pressed', String(has(code)));
+        mark.textContent = travelled.has(code) ? 'From trips' : has(code) ? '✓' : '';
+      };
+      const row = el('button', { class: 'country', disabled: travelled.has(code), onclick: () => {
+        mine.has(code) ? mine.delete(code) : mine.add(code);
+        paint(); recount();
+        app.saveVisited([...mine]);
+      } }, el('span', {}, flag(code)), el('span', { class: 'grow' }, countryName(code)), mark);
+      paint();
+      return { row, name: countryName(code).toLowerCase() };
     });
-    list.replaceChildren(...rows);
-    if (!rows.length) list.append(el('p', { class: 'note' }, q ? 'No country by that name.' : 'Nothing here yet. Tap + to add one.'));
-  };
-  search.addEventListener('input', draw);
-  sheet.show(search, list);
-  draw();
+    return { name: c.name, rows, node: el('section', {}, el('h3', {}, c.name), rows.map(r => r.row)) };
+  });
+  const none = el('p', { class: 'note', hidden: true }, 'No country by that name.');
+  const search = el('input', { type: 'search', placeholder: 'Find a country', autocomplete: 'off', oninput: () => {
+    const q = search.value.trim().toLowerCase();
+    for (const g of groups) {
+      for (const r of g.rows) r.row.hidden = !r.name.includes(q);
+      g.node.hidden = g.rows.every(r => r.row.hidden);
+    }
+    none.hidden = groups.some(g => !g.node.hidden);
+  } });
+  const body = el('div', { class: 'body' }, count, groups.map(g => g.node), none);
+  const jumps = el('div', { class: 'chips' }, groups.map(g => el('button', { onclick: () => {
+    search.value = ''; search.oninput();
+    g.node.scrollIntoView({ block: 'start' });
+  } }, g.name)));
+  const overlay = el('div', { class: 'overlay list' },
+    el('header', {}, el('h2', {}, 'Where have you been?'), el('button', { class: 'done', onclick: () => overlay.remove() }, 'Done')),
+    el('div', { class: 'tools-row' }, search, jumps), body);
+  recount();
+  document.body.append(overlay);
+  if (chosen) groups.find(g => g.name === chosen).node.scrollIntoView({ block: 'start' });
 }
 
 /** What the map and the bottom panel show on the World page. */
@@ -114,10 +137,10 @@ export function worldView(app, today, redraw) {
         : el('div', { class: 'stats' }, stat(String(w.countries), w.countries === 1 ? 'country' : 'countries'),
           stat(`${w.percent}%`, 'of the world'), stat(`${w.seen}/7`, 'continents'), stat(String(thisYear), `in ${year}`)),
       el('div', { class: 'actions' },
-        action('Countries', () => listSheet(app, today, chosen || 'Your countries')),
+        action('List', () => openList(app, today)),
         action('Continents', () => openSheet('Continents').show(continentBars(w))),
         action('Wrapped', () => play(countrySlides(codes, thisYear, year)), !codes.length)),
-      el('button', { class: 'plus', 'aria-label': 'Add a country', onclick: () => listSheet(app, today, 'Add countries', true) }, '+'),
+      el('button', { class: 'plus', 'aria-label': 'Add a country', onclick: () => openList(app, today) }, '+'),
     ],
   };
 }

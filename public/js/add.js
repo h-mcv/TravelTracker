@@ -1,8 +1,8 @@
 // The add screen: flights by number, drives, trains and ferries by place, or any of them from a ticket.
 import { el, localDay, longDate } from './dom.js';
 import { loadAirports, searchAirports, completeAirport } from './airports.js';
-import { searchPlaces } from './places.js';
-import { openSheet, busy, boardingPass, airportPicker, credit } from './sheets.js';
+import { searchPlaces, placesAt } from './places.js';
+import { openSheet, busy, boardingPass, airportPicker, hereButton, credit } from './sheets.js';
 import { connectionCandidates, checkConnection, distanceKm, estimateTrip, isFlight, label, modeOf, withYear, MODES } from './logic.js';
 
 const TABS = [['flight', '✈️', 'Flight'], ['car', '🚗', 'Drive'], ['train', '🚆', 'Train'], ['ferry', '⛴️', 'Ferry']];
@@ -15,11 +15,14 @@ const minutesBetween = (a, b) => {
 const clockTime = t => (/^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : null);
 
 /** A search box for any town, station or port. */
-function placePicker(name, initial, onPick) {
+function placePicker(name, initial, mode, onPick) {
   const input = el('input', { type: 'search', placeholder: 'Town, station or port', autocomplete: 'off', autocorrect: 'off',
     value: initial ? label(initial) : '' });
   const options = el('div', { class: 'options' });
   let timer, latest = 0;
+  const show = found => options.replaceChildren(...found.map(p => el('button', { type: 'button', onclick: () => {
+    input.value = p.name; options.replaceChildren(); onPick(p);
+  } }, p.name, el('small', {}, p.detail))));
   input.addEventListener('input', () => {
     onPick(null);
     clearTimeout(timer);
@@ -28,15 +31,16 @@ function placePicker(name, initial, onPick) {
       try {
         const found = await searchPlaces(input.value);
         if (turn !== latest) return;
-        options.replaceChildren(...found.map(p => el('button', { type: 'button', onclick: () => {
-          input.value = p.name; options.replaceChildren(); onPick(p);
-        } }, p.name, el('small', {}, p.detail))));
+        show(found);
       } catch {
         options.replaceChildren(el('p', { class: 'note' }, 'Place search needs a connection.'));
       }
     }, 350);
   });
-  return el('div', {}, el('label', {}, name), input, options);
+  return el('div', {}, el('label', {}, name), input,
+    ...hereButton(here => placesAt(here, mode), found => {
+      clearTimeout(timer); latest++; onPick(null); input.value = ''; show(found);
+    }), options);
 }
 
 /** Shrink a photo before sending it, which also turns iPhone HEIC photos into JPEG. */
@@ -250,7 +254,7 @@ export function addFlight(app) {
       if (distanceKm(draft.from, draft.to) < 0.3) { error.textContent = 'The start and end are the same place.'; return; }
       confirm(groundTrip({ mode, from: draft.from, to: draft.to, date: draft.date, airline: draft.operator }), ask);
     };
-    return [choice, placePicker('From', draft.from, p => { draft.from = p; }), placePicker('To', draft.to, p => { draft.to = p; }),
+    return [choice, placePicker('From', draft.from, mode, p => { draft.from = p; }), placePicker('To', draft.to, mode, p => { draft.to = p; }),
       el('label', {}, 'Date'), date, operator && el('label', {}, 'Operator'), operator, error,
       el('button', { class: 'btn', onclick: next }, 'Continue'),
       el('p', { class: 'note' }, 'Place search by Photon, © OpenStreetMap contributors.')];
