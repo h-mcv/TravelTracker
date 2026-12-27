@@ -3,8 +3,8 @@ import { el, number, longDate, distance, duration } from './dom.js';
 import { MODES, modeOf, label as short, distanceKm } from './logic.js';
 import { loadWorld, setup, drawGlobe, geoOrthographic, geoPath, geoInterpolate, isVisible, line, dot } from './map.js';
 
-const TURN = 0.7; // seconds spent swinging round to the next departure
 const smooth = t => t * t * (3 - 2 * t);
+const smoother = t => t * t * t * (t * (6 * t - 15) + 10);
 const flyTime = km => Math.max(1.6, Math.min(4.5, 1.4 + km / 3000));
 // Short trips on land get a much closer camera than flights.
 const zoomFor = leg => Math.max(1.1, modeOf(leg) === 'flight' ? Math.min(4.5, 3600 / (leg.km + 400)) : Math.min(30, 4000 / (leg.km + 100)));
@@ -55,7 +55,13 @@ export async function openReplay(app, s, label) {
   let clock = 0;
   const add = (journey, j, leg, kind, last) => {
     const fly = kind === 'back' ? 4.2 : kind === 'off' ? 1.7 : kind === 'hop' ? 1.4 : flyTime(leg.km);
-    const seg = { leg, journey: j, reached: journey.reached, kind, last, start: clock, turn: segments.length ? TURN : 0, fly };
+    const seg = { leg, journey: j, reached: journey.reached, kind, last, start: clock, fly, turn: 0, jump: 0 };
+    const before = segments.at(-1);
+    if (before) {
+      // Swinging round takes longer when the next departure is far off or needs a very different zoom.
+      seg.jump = distanceKm(before.stops, leg.from);
+      seg.turn = Math.min(1.8, 0.7 + seg.jump / 5000 + Math.abs(Math.log(zoomFor(leg) / zoomFor(before.leg))) * 0.25);
+    }
     seg.end = clock = seg.start + seg.turn + seg.fly;
     seg.path = geoInterpolate([leg.from.lon, leg.from.lat], [leg.to.lon, leg.to.lat]);
     seg.stops = kind === 'back' || kind === 'off' ? leg.from : leg.to; // where it leaves you
@@ -80,7 +86,7 @@ export async function openReplay(app, s, label) {
   const play = el('button', { class: 'chip' }, 'Pause');
   const speed = el('button', { class: 'chip' }, '1×');
   const scrub = el('input', { type: 'range', min: 0, max: total, step: 0.01, value: 0, 'aria-label': 'Position' });
-  let time = 0, rate = 1, playing = true, frame, previous;
+  let time = 0, rate = 1, playing = true, frame, previous, step = 0, heading = null;
   const close = () => { cancelAnimationFrame(frame); overlay.remove(); };
   const overlay = el('div', { class: 'overlay' },
     el('div', { class: 'map' }, canvas, el('div', { class: 'hud' }, date, big, sub)),
@@ -92,8 +98,9 @@ export async function openReplay(app, s, label) {
       el('div', { class: 'line' }, play, scrub, speed),
       el('div', { class: 'line' }, el('button', { class: 'btn alt', onclick: close }, `Close replay · ${label}`))));
   document.body.append(overlay);
-  let view = setup(canvas);
-  const onResize = () => { if (overlay.isConnected) view = setup(canvas); else window.removeEventListener('resize', onResize); };
+  // Two dots per pixel is as sharp as a moving globe needs, and much quicker than three.
+  let view = setup(canvas, 2);
+  const onResize = () => { if (overlay.isConnected) view = setup(canvas, 2); else window.removeEventListener('resize', onResize); };
   window.addEventListener('resize', onResize);
 
   play.onclick = () => {
@@ -103,6 +110,9 @@ export async function openReplay(app, s, label) {
   };
   speed.onclick = () => { rate = rate === 4 ? 1 : rate * 2; speed.textContent = `${rate}×`; };
   scrub.oninput = () => { time = +scrub.value; playing = false; play.textContent = 'Play'; };
+
+  // Writing the same words again still makes the phone lay the text out again.
+  const write = (node, text) => { if (node.textContent !== String(text)) node.textContent = text; };
 
   function draw() {
     const index = Math.max(0, segments.findIndex(seg => time <= seg.end));
@@ -115,10 +125,14 @@ export async function openReplay(app, s, label) {
 
     // Camera: swing between legs, then stay on the plane.
     let look = plane, zoom = zoomFor(seg.leg);
+    // A bounce home is followed gently rather than shaking the whole globe with it.
+    if (seg.kind === 'back' && t >= HIT) look = seg.path(0.5 * (1 - smooth((t - HIT) / (1 - HIT))));
     if (into < seg.turn) {
-      const before = segments[index - 1], k = smooth(into / seg.turn);
+      const before = segments[index - 1], k = smoother(into / seg.turn);
       look = geoInterpolate([before.stops.lon, before.stops.lat], plane)(k);
-      zoom = zoomFor(before.leg) * (1 - k) + zoom * k;
+      // Zoom evenly by ratio, pulling back on the way if the next departure is somewhere else.
+      const from = zoomFor(before.leg);
+      zoom = from * (zoom / from) ** k * (1 - Math.min(0.6, seg.jump / 8000) * Math.sin(Math.PI * k));
     }
     const { ctx, w, h } = view;
     const projection = geoOrthographic().rotate([-look[0], -look[1]]).translate([w / 2, h / 2 + 20])
@@ -171,8 +185,14 @@ export async function openReplay(app, s, label) {
       : seg.kind === 'off' ? Math.sin(t * 45) * 5 * Math.max(0, 0.6 - t) : 0;
     ctx.save(); ctx.translate(here[0] + shake, here[1]);
     const mode = modeOf(seg.leg);
-    const turned = mode === 'flight' ? Math.atan2(b[1] - a[1], b[0] - a[0]) : 0;
-    ctx.rotate(turned);
+    if (mode !== 'flight') heading = null;
+    else {
+      // Turn towards the new direction instead of snapping to it.
+      const aim = Math.atan2(b[1] - a[1], b[0] - a[0]);
+      if (heading === null) heading = aim;
+      heading += Math.atan2(Math.sin(aim - heading), Math.cos(aim - heading)) * (1 - Math.exp(-step * 9));
+      ctx.rotate(heading);
+    }
     if (crash !== null) ctx.scale(1 - 0.35 * Math.sin(Math.min(1, crash * 3) * Math.PI), 1 + 0.25 * Math.sin(Math.min(1, crash * 3) * Math.PI));
     if (mode === 'flight') {
       drawPlane(ctx);
@@ -194,23 +214,23 @@ export async function openReplay(app, s, label) {
       drawCross(ctx, here[0], here[1] - 38, overshoot(Math.min(1, t / 0.35)));
     }
 
-    date.textContent = longDate(seg.leg.date);
-    big.textContent = `${short(seg.leg.from)} → ${short(seg.leg.to)}`;
+    write(date, longDate(seg.leg.date));
+    write(big, `${short(seg.leg.from)} → ${short(seg.leg.to)}`);
     const trouble = seg.kind === 'off' ? 'Cancelled' : seg.kind === 'back' && t >= OUT ? 'Turned back!'
       : seg.leg.delay ? `Delayed ${duration(seg.leg.delay)}` : seg.kind === 'hop' ? 'Short hop' : null;
-    sub.textContent = [trouble, `${seg.leg.from.city || seg.leg.from.name} to ${seg.leg.to.city || seg.leg.to.name}`,
-      seg.kind === 'hop' ? null : distance(seg.leg.km, miles), seg.leg.airline].filter(Boolean).join(' · ');
+    write(sub, [trouble, `${seg.leg.from.city || seg.leg.from.name} to ${seg.leg.to.city || seg.leg.to.name}`,
+      seg.kind === 'hop' ? null : distance(seg.leg.km, miles), seg.leg.airline].filter(Boolean).join(' · '));
     sub.classList.toggle('bad', seg.kind === 'off' || (seg.kind === 'back' && t >= OUT));
     const counted = x => (x.kind === 'go' || x.kind === 'back' ? x.leg.km : 0);
     const share = seg.kind === 'back' ? (t < HIT ? progress : 1 - progress) : progress;
     const flown = done.reduce((sum, d) => sum + counted(d), 0) + (finished ? 0 : counted(seg) * share);
-    nFlights.textContent = done.filter(d => d.last && d.reached).length;
-    nDistance.textContent = number(miles ? flown * 0.621371 : flown);
-    nCountries.textContent = countries.length;
+    write(nFlights, done.filter(d => d.last && d.reached).length);
+    write(nDistance, number(miles ? flown * 0.621371 : flown));
+    write(nCountries, countries.length);
   }
 
   function tick(now) {
-    const step = previous ? Math.min(0.05, (now - previous) / 1000) : 0;
+    step = previous ? Math.min(0.05, (now - previous) / 1000) : 0;
     previous = now;
     if (playing) {
       time = Math.min(total, time + step * rate);

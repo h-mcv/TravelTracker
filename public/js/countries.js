@@ -49,6 +49,9 @@ function visited(app, today) {
     thisYear: countryCodes(flown.filter(j => j.date.startsWith(year)), countLayovers).size };
 }
 
+/** Every country been to, from trips or ticked by hand. */
+export const beenTo = (app, today) => visited(app, today).codes;
+
 const toggle = (app, code) => {
   const mine = new Set(app.user().visited || []);
   mine.has(code) ? mine.delete(code) : mine.add(code);

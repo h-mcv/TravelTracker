@@ -5,7 +5,7 @@ import { journeyDetail, journeyTitle, upNext } from './journey.js';
 import { Atlas, loadWorld } from './map.js';
 import { flightList, settings } from './sheets.js';
 import { addFlight } from './add.js';
-import { worldView } from './countries.js';
+import { worldView, beenTo } from './countries.js';
 import { emptySocial, toTimes } from './people.js';
 import { showFriends } from './friends.js';
 import { openReplay } from './replay.js';
@@ -248,7 +248,8 @@ function refresh() {
     el('button', { class: 'plus', 'aria-label': 'Add a journey', onclick: () => addFlight(app) }, '+'),
   ].filter(Boolean));
 
-  atlas?.set({ legs: s.legs, future: upcoming, countries: s.countries, home: user.home });
+  // The map shades everywhere you have been, whichever month or year the figures are for.
+  atlas?.set({ legs: s.legs, future: upcoming, countries: beenTo(app, today), home: user.home });
 }
 
 // ---------------------------------------------------------------- start up

@@ -1,7 +1,7 @@
 import { isFlight, label } from './logic.js';
-import { geoPath, geoNaturalEarth1, geoOrthographic, geoInterpolate, geoGraticule10, feature, mesh } from '../vendor/geo.js';
+import { geoPath, geoNaturalEarth1, geoOrthographic, geoInterpolate, geoGraticule10, geoDistance, feature, mesh } from '../vendor/geo.js';
 
-const C = { sea: '#0d1428', land: '#1d2744', border: '#35436d', visited: '#3d5a9a', been: '#e8993a', grid: 'rgba(255,255,255,.05)',
+const C = { sea: '#0d1428', land: '#1d2744', border: '#35436d', visited: '#4a6cc0', been: '#e8993a', grid: 'rgba(255,255,255,.05)',
   route: '#ffb547', future: 'rgba(255,181,71,.55)', dot: '#fff', home: '#5ee0c0' };
 
 let worldPromise;
@@ -58,8 +58,8 @@ function arc(projection, leg) {
   return `M${a}Q${x},${y} ${b}`;
 }
 
-function setup(canvas) {
-  const ratio = Math.min(window.devicePixelRatio || 1, 3);
+function setup(canvas, sharpest = 3) {
+  const ratio = Math.min(window.devicePixelRatio || 1, sharpest);
   const { clientWidth: w, clientHeight: h } = canvas;
   canvas.width = w * ratio; canvas.height = h * ratio;
   const ctx = canvas.getContext('2d');
@@ -293,13 +293,70 @@ export function isVisible(projection, p) {
   return Math.sin(lat0) * Math.sin(lat) + Math.cos(lat0) * Math.cos(lat) * Math.cos(lon - lon0) > 0;
 }
 
+// A globe is redrawn from scratch every frame, so it only projects the countries that can be on screen,
+// with no more points in their outlines than can be told apart at this size.
+const DETAIL = [0.3, 0.12, 0]; // degrees between points, coarsest first
+const prepared = new WeakMap();
+
+function thin(ring, gap) {
+  let last = ring[0];
+  const kept = [last];
+  for (const p of ring) {
+    if (Math.abs(p[0] - last[0]) >= gap || Math.abs(p[1] - last[1]) >= gap) kept.push(last = p);
+  }
+  kept.push(ring.at(-1));
+  return kept.length > 4 ? kept : ring; // small islands stay as they are
+}
+
+function simpler(shape, gap) {
+  const { type, coordinates } = shape.geometry || {};
+  if (!gap || !type) return shape;
+  const polygon = rings => rings.map(r => thin(r, gap));
+  return { ...shape, geometry: { type, coordinates: type === 'Polygon' ? polygon(coordinates) : coordinates.map(polygon) } };
+}
+
+/** A circle on the globe that holds the whole country. */
+function cap(shape) {
+  const { type, coordinates } = shape.geometry || {};
+  const points = !type ? [] : (type === 'Polygon' ? coordinates : coordinates.flat()).flat();
+  const rad = Math.PI / 180, sum = [0, 0, 0];
+  for (const [lon, lat] of points) {
+    sum[0] += Math.cos(lat * rad) * Math.cos(lon * rad);
+    sum[1] += Math.cos(lat * rad) * Math.sin(lon * rad);
+    sum[2] += Math.sin(lat * rad);
+  }
+  const centre = [Math.atan2(sum[1], sum[0]) / rad, Math.atan2(sum[2], Math.hypot(sum[0], sum[1])) / rad];
+  return { centre, radius: points.reduce((most, p) => Math.max(most, geoDistance(centre, p)), 0) };
+}
+
+function levels(world) {
+  if (!prepared.has(world)) {
+    const caps = world.shapes.map(cap);
+    prepared.set(world, DETAIL.map(gap => world.shapes.map((s, i) => ({ shape: simpler(s, gap), ...caps[i] }))));
+  }
+  return prepared.get(world);
+}
+
 export function drawGlobe(ctx, projection, world, countries, colour = C.visited) {
   const path = geoPath(projection, ctx);
   ctx.beginPath(); path({ type: 'Sphere' }); ctx.fillStyle = '#111a33'; ctx.fill();
   ctx.strokeStyle = '#3a4a7a'; ctx.lineWidth = 1; ctx.stroke();
-  ctx.beginPath(); path({ type: 'FeatureCollection', features: world.shapes }); ctx.fillStyle = C.land; ctx.fill();
-  ctx.beginPath(); path(visitedShapes(world, countries)); ctx.fillStyle = colour; ctx.fill();
-  ctx.beginPath(); path(world.borders); ctx.strokeStyle = C.border; ctx.lineWidth = .6; ctx.stroke();
+
+  const scale = projection.scale(), [cx, cy] = projection.translate(), [lambda, phi] = projection.rotate();
+  const pixel = 180 / Math.PI / scale; // degrees under one pixel at the middle of the globe
+  const shapes = levels(world)[DETAIL.findIndex(gap => gap <= pixel * 0.8)];
+  const reach = Math.hypot(cx, cy) + 40; // middle of the canvas to its corner
+  const view = reach < scale ? Math.asin(reach / scale) : Math.PI / 2;
+  const centre = [-lambda, -phi];
+  const near = shapes.filter(s => geoDistance(centre, s.centre) < view + s.radius);
+
+  const ids = new Set(countries.map(c => world.iso[c]).filter(Boolean));
+  ctx.strokeStyle = C.border; ctx.lineWidth = .6;
+  for (const [fill, wanted] of [[C.land, false], [colour, true]]) {
+    ctx.beginPath();
+    path({ type: 'FeatureCollection', features: near.filter(s => ids.has(s.shape.id) === wanted).map(s => s.shape) });
+    ctx.fillStyle = fill; ctx.fill(); ctx.stroke();
+  }
 }
 
 export { geoNaturalEarth1, geoInterpolate, geoOrthographic, geoPath, setup, line, dot };
